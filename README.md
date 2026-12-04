@@ -4,6 +4,12 @@ Official cross-platform source bootstrapper for the **NumKit** scientific comput
 
 Instead of shipping prebuilt binaries, `numkit/install` provisions a self-contained build environment in `~/.numkit/` (automatically fetching a portable **Zig C++17 toolchain**, **CMake**, and **Ninja** into `~/.numkit/toolchain/` when needed) and compiles NumKit natively for your CPU.
 
+## SAST Tools
+
+[![PVS-Studio](https://img.shields.io/badge/PVS--Studio-SAST%20Verified-01a8e5?style=for-the-badge)](https://pvs-studio.com/pvs-studio/?utm_source=website&utm_medium=github&utm_campaign=open_source)
+
+[PVS-Studio](https://pvs-studio.com/pvs-studio/?utm_source=website&utm_medium=github&utm_campaign=open_source) - static code analyzer for Enterprise (C, C++, C#, Go, and Java) and Web (JS and TS) development.
+
 ## Quick Install
 
 ### Linux & macOS
