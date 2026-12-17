@@ -1,16 +1,45 @@
 #!/usr/bin/env sh
-# install.sh — Official POSIX source bootstrapper for NumKit
+# install.sh — Official POSIX source bootstrapper for NumKit (Linux & macOS)
 set -eu
 
 PREFIX="${NUMKIT_PREFIX:-$HOME/.numkit}"
+BUNDLE_URL="${NUMKIT_BUNDLE_URL:-https://github.com/numkit/bundle.git}"
+INSTALL_BASE_URL="${NUMKIT_INSTALL_BASE_URL:-https://raw.githubusercontent.com/numkit/install/main}"
 VERSION_REF=""
 FORCE_HEAD="${NUMKIT_HEAD:-0}"
 WITH_SIMD="ON"
 WITH_CODEGEN=1
+WITH_IDE=0
 ALL_TOOLBOXES=0
 TOOLBOXES=""
+COMPILER_MODE="auto"
 USE_ZIG=0
+KEEP_BUILD=0
 JOBS=""
+
+OFFICIAL_TOOLBOXES="signal control stats wavelet audio comm image cas"
+
+print_help() {
+    cat <<'EOF'
+Usage: install.sh [options]
+
+Options:
+  --prefix <dir>                     Installation prefix (default: $NUMKIT_PREFIX or ~/.numkit)
+  --version <ref>                    Git tag, branch, or commit to install
+  --head                             Install latest 'main' branch instead of latest release tag
+  --no-simd                          Disable Google Highway SIMD acceleration
+  --no-codegen                       Skip building numkit-codegen AOT C++20 transpiler
+  --with-ide                         Build and install NumKit desktop IDE (numkit_ide)
+  --all-toolboxes                    Build and install all 8 official domain toolboxes
+  --toolboxes <list>                 Comma-separated list of official toolboxes
+                                     (signal,control,stats,wavelet,audio,comm,image,cas)
+  --compiler <auto|system|zig|all>   Toolchain compiler mode (default: auto)
+  --use-zig                          Shorthand for '--compiler zig' (portable Zig C++ + Ninja)
+  --keep-build                       Retain intermediate CMake build directory after install
+  -j, --jobs <N>                     Parallel build job count
+  -h, --help                         Show this help message
+EOF
+}
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -34,24 +63,41 @@ while [ $# -gt 0 ]; do
             WITH_CODEGEN=0
             shift
             ;;
+        --with-ide)
+            WITH_IDE=1
+            shift
+            ;;
         --all-toolboxes)
             ALL_TOOLBOXES=1
             shift
             ;;
         --toolboxes)
-            TOOLBOXES="$(echo "$2" | tr ',' ' ')"
+            TOOLBOXES="$TOOLBOXES $(printf '%s' "$2" | tr ',;' '  ')"
+            shift 2
+            ;;
+        --compiler)
+            COMPILER_MODE="$2"
             shift 2
             ;;
         --use-zig)
             USE_ZIG=1
+            COMPILER_MODE="zig"
+            shift
+            ;;
+        --keep-build)
+            KEEP_BUILD=1
             shift
             ;;
         -j|--jobs)
             JOBS="$2"
             shift 2
             ;;
+        -h|--help)
+            print_help
+            exit 0
+            ;;
         *)
-            echo "Unknown option: $1" >&2
+            echo "Unknown option: $1 (use --help for usage)" >&2
             exit 1
             ;;
     esac
@@ -67,119 +113,83 @@ if [ -z "$JOBS" ]; then
     fi
 fi
 
+is_official_toolbox() {
+    candidate="$1"
+    for valid in $OFFICIAL_TOOLBOXES; do
+        if [ "$valid" = "$candidate" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+SELECTED_TOOLBOXES=""
+if [ "$ALL_TOOLBOXES" -eq 1 ]; then
+    SELECTED_TOOLBOXES="$OFFICIAL_TOOLBOXES"
+elif [ -n "$TOOLBOXES" ]; then
+    for raw_tb in $TOOLBOXES; do
+        clean_tb="$(printf '%s' "$raw_tb" | tr '[:upper:]' '[:lower:]')"
+        clean_tb="${clean_tb#numkit-}"
+        if ! is_official_toolbox "$clean_tb"; then
+            echo "Error: Unknown official toolbox '$raw_tb'." >&2
+            echo "       Valid toolboxes: $OFFICIAL_TOOLBOXES" >&2
+            echo "       For third-party plugins, run 'numkit pkg install <repo>' after installation." >&2
+            exit 1
+        fi
+        case " $SELECTED_TOOLBOXES " in
+            *" $clean_tb "*) ;;
+            *) SELECTED_TOOLBOXES="${SELECTED_TOOLBOXES:+$SELECTED_TOOLBOXES }$clean_tb" ;;
+        esac
+    done
+fi
+
+mkdir -p "$PREFIX"
+PREFIX="$(cd "$PREFIX" && pwd)"
+
 SRC_DIR="$PREFIX/src"
 BIN_DIR="$PREFIX/bin"
+LIB_DIR="$PREFIX/lib"
+INC_DIR="$PREFIX/include"
 MOD_DIR="$PREFIX/modules"
 TOOLCHAIN_DIR="$PREFIX/toolchain"
-mkdir -p "$SRC_DIR" "$BIN_DIR" "$MOD_DIR" "$TOOLCHAIN_DIR"
+mkdir -p "$SRC_DIR" "$BIN_DIR" "$LIB_DIR" "$INC_DIR" "$MOD_DIR" "$TOOLCHAIN_DIR"
 
 OS="$(uname -s)"
-ARCH="$(uname -m)"
-case "$ARCH" in
-    x86_64|amd64) ZIG_ARCH="x86_64" ;;
-    aarch64|arm64) ZIG_ARCH="aarch64" ;;
-    *) ZIG_ARCH="$ARCH" ;;
+case "$OS" in
+    Linux)  OS_DIR="linux" ;;
+    Darwin) OS_DIR="macos" ;;
+    *)
+        echo "Error: unsupported POSIX operating system '$OS'." >&2
+        exit 1
+        ;;
 esac
 
-ensure_zig() {
-    if [ -x "$TOOLCHAIN_DIR/zig/zig" ]; then
-        echo "$TOOLCHAIN_DIR/zig/zig"
-        return
+resolve_toolchain_script() {
+    if [ -f "$0" ]; then
+        root_dir="$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd || true)"
+        if [ -n "$root_dir" ] && [ -f "$root_dir/$OS_DIR/toolchain.sh" ]; then
+            echo "$root_dir/$OS_DIR/toolchain.sh"
+            return
+        fi
     fi
-    if command -v zig >/dev/null 2>&1; then
-        command -v zig
-        return
-    fi
-
-    ZIG_VER="0.13.0"
-    case "$OS" in
-        Linux)  ZIG_OS="linux" ;;
-        Darwin) ZIG_OS="macos" ;;
-        *)
-            echo "Error: automatic Zig download unsupported on OS '$OS'." >&2
-            exit 1
-            ;;
-    esac
-
-    ZIG_PKG="zig-${ZIG_OS}-${ZIG_ARCH}-${ZIG_VER}"
-    ZIG_URL="https://ziglang.org/download/${ZIG_VER}/${ZIG_PKG}.tar.xz"
-    echo "==> Downloading portable Zig C++ toolchain ($ZIG_VER)..." >&2
-    curl -fsSL "$ZIG_URL" -o "$TOOLCHAIN_DIR/${ZIG_PKG}.tar.xz"
-    rm -rf "$TOOLCHAIN_DIR/zig_tmp" "$TOOLCHAIN_DIR/zig"
-    mkdir -p "$TOOLCHAIN_DIR/zig_tmp"
-    tar -xJf "$TOOLCHAIN_DIR/${ZIG_PKG}.tar.xz" -C "$TOOLCHAIN_DIR/zig_tmp"
-    mv "$TOOLCHAIN_DIR/zig_tmp/${ZIG_PKG}" "$TOOLCHAIN_DIR/zig"
-    rm -rf "$TOOLCHAIN_DIR/zig_tmp" "$TOOLCHAIN_DIR/${ZIG_PKG}.tar.xz"
-    echo "$TOOLCHAIN_DIR/zig/zig"
+    cache_dir="$TOOLCHAIN_DIR/scripts/$OS_DIR"
+    mkdir -p "$cache_dir"
+    dest="$cache_dir/toolchain.sh"
+    curl -fsSL "${INSTALL_BASE_URL%/}/$OS_DIR/toolchain.sh" -o "$dest"
+    chmod +x "$dest"
+    echo "$dest"
 }
 
-ensure_cmake() {
-    if [ -x "$TOOLCHAIN_DIR/cmake/bin/cmake" ]; then
-        echo "$TOOLCHAIN_DIR/cmake/bin/cmake"
-        return
-    fi
-    if [ -x "$TOOLCHAIN_DIR/cmake/CMake.app/Contents/bin/cmake" ]; then
-        echo "$TOOLCHAIN_DIR/cmake/CMake.app/Contents/bin/cmake"
-        return
-    fi
-    if command -v cmake >/dev/null 2>&1; then
-        command -v cmake
-        return
-    fi
+TOOLCHAIN_SCRIPT="$(resolve_toolchain_script)"
+TC_VARS="$(sh "$TOOLCHAIN_SCRIPT" --prefix "$PREFIX" --compiler "$COMPILER_MODE" --print-vars)"
 
-    CMAKE_VER="3.30.5"
-    echo "==> Downloading portable CMake ($CMAKE_VER)..." >&2
-    rm -rf "$TOOLCHAIN_DIR/cmake_tmp" "$TOOLCHAIN_DIR/cmake"
-    mkdir -p "$TOOLCHAIN_DIR/cmake_tmp"
-    if [ "$OS" = "Linux" ]; then
-        CMAKE_PKG="cmake-${CMAKE_VER}-linux-${ZIG_ARCH}"
-        CMAKE_URL="https://github.com/Kitware/CMake/releases/download/v${CMAKE_VER}/${CMAKE_PKG}.tar.gz"
-        curl -fsSL "$CMAKE_URL" -o "$TOOLCHAIN_DIR/cmake.tar.gz"
-        tar -xzf "$TOOLCHAIN_DIR/cmake.tar.gz" -C "$TOOLCHAIN_DIR/cmake_tmp"
-        mv "$TOOLCHAIN_DIR/cmake_tmp/${CMAKE_PKG}" "$TOOLCHAIN_DIR/cmake"
-        rm -rf "$TOOLCHAIN_DIR/cmake_tmp" "$TOOLCHAIN_DIR/cmake.tar.gz"
-        echo "$TOOLCHAIN_DIR/cmake/bin/cmake"
-    elif [ "$OS" = "Darwin" ]; then
-        CMAKE_PKG="cmake-${CMAKE_VER}-macos-universal"
-        CMAKE_URL="https://github.com/Kitware/CMake/releases/download/v${CMAKE_VER}/${CMAKE_PKG}.tar.gz"
-        curl -fsSL "$CMAKE_URL" -o "$TOOLCHAIN_DIR/cmake.tar.gz"
-        tar -xzf "$TOOLCHAIN_DIR/cmake.tar.gz" -C "$TOOLCHAIN_DIR/cmake_tmp"
-        mv "$TOOLCHAIN_DIR/cmake_tmp/${CMAKE_PKG}" "$TOOLCHAIN_DIR/cmake"
-        rm -rf "$TOOLCHAIN_DIR/cmake_tmp" "$TOOLCHAIN_DIR/cmake.tar.gz"
-        echo "$TOOLCHAIN_DIR/cmake/CMake.app/Contents/bin/cmake"
-    else
-        echo "Error: 'cmake' not found in PATH." >&2
-        exit 1
-    fi
-}
-
-ensure_ninja() {
-    if [ -x "$TOOLCHAIN_DIR/ninja/ninja" ]; then
-        echo "$TOOLCHAIN_DIR/ninja/ninja"
-        return
-    fi
-    if command -v ninja >/dev/null 2>&1; then
-        command -v ninja
-        return
-    fi
-    NINJA_VER="1.12.1"
-    case "$OS" in
-        Linux)  NINJA_ZIP="ninja-linux.zip" ;;
-        Darwin) NINJA_ZIP="ninja-mac.zip" ;;
-        *)      echo ""; return ;;
-    esac
-    echo "==> Downloading portable Ninja ($NINJA_VER)..." >&2
-    mkdir -p "$TOOLCHAIN_DIR/ninja"
-    curl -fsSL "https://github.com/ninja-build/ninja/releases/download/v${NINJA_VER}/${NINJA_ZIP}" -o "$TOOLCHAIN_DIR/ninja.zip"
-    unzip -qo "$TOOLCHAIN_DIR/ninja.zip" -d "$TOOLCHAIN_DIR/ninja"
-    chmod +x "$TOOLCHAIN_DIR/ninja/ninja"
-    rm -f "$TOOLCHAIN_DIR/ninja.zip"
-    echo "$TOOLCHAIN_DIR/ninja/ninja"
-}
-
-if ! command -v git >/dev/null 2>&1; then
-    echo "Error: required tool 'git' not found in PATH." >&2
-    exit 1
+GIT_BIN="$(printf '%s\n' "$TC_VARS" | sed -n 's/^GIT_BIN=//p')"
+CMAKE_BIN="$(printf '%s\n' "$TC_VARS" | sed -n 's/^CMAKE_BIN=//p')"
+NINJA_BIN="$(printf '%s\n' "$TC_VARS" | sed -n 's/^NINJA_BIN=//p')"
+ZIG_BIN="$(printf '%s\n' "$TC_VARS" | sed -n 's/^ZIG_BIN=//p')"
+TC_USE_ZIG="$(printf '%s\n' "$TC_VARS" | sed -n 's/^USE_ZIG=//p')"
+if [ -n "$TC_USE_ZIG" ]; then
+    USE_ZIG="$TC_USE_ZIG"
 fi
 
 resolve_numkit_version() {
@@ -191,7 +201,7 @@ resolve_numkit_version() {
         echo "$VERSION_REF"
         return
     fi
-    latest_tag="$(git ls-remote --tags --refs "https://github.com/numkit/numkit.git" 2>/dev/null \
+    latest_tag="$("$GIT_BIN" ls-remote --tags --refs "$BUNDLE_URL" 2>/dev/null \
         | sed -n 's|.*refs/tags/\(v[0-9][0-9]*\.[0-9][0-9]*\(\.[0-9][0-9]*\)\{0,1\}\)$|\1|p' \
         | sort -V 2>/dev/null | tail -n 1 || true)"
     if [ -n "$latest_tag" ]; then
@@ -204,107 +214,165 @@ resolve_numkit_version() {
 RESOLVED_REF="$(resolve_numkit_version)"
 printf "%s" "$RESOLVED_REF" > "$PREFIX/VERSION"
 
-CMAKE_BIN="$(ensure_cmake)"
-ZIG_BIN="$(ensure_zig)"
-
-if [ "$USE_ZIG" -eq 0 ] && ! command -v c++ >/dev/null 2>&1 && ! command -v g++ >/dev/null 2>&1 && ! command -v clang++ >/dev/null 2>&1; then
-    USE_ZIG=1
+CODEGEN_FLAG="OFF"
+if [ "$WITH_CODEGEN" -eq 1 ]; then
+    CODEGEN_FLAG="ON"
 fi
 
-NINJA_BIN=""
-if [ "$USE_ZIG" -eq 1 ]; then
-    NINJA_BIN="$(ensure_ninja)"
+IDE_FLAG="OFF"
+if [ "$WITH_IDE" -eq 1 ]; then
+    IDE_FLAG="ON"
+fi
+
+TB_DISPLAY="(none)"
+if [ -n "$SELECTED_TOOLBOXES" ]; then
+    TB_DISPLAY="$SELECTED_TOOLBOXES"
 fi
 
 echo "==> NumKit Source Installer"
-echo "    Prefix:  $PREFIX"
-echo "    Version: $RESOLVED_REF"
-echo "    CMake:   $CMAKE_BIN"
-echo "    Zig C++: $ZIG_BIN"
-echo "    SIMD:    $WITH_SIMD"
-echo "    Jobs:    $JOBS"
+echo "    Prefix:    $PREFIX"
+echo "    Bundle:    $BUNDLE_URL ($RESOLVED_REF)"
+echo "    CMake:     $CMAKE_BIN"
+echo "    Zig C++:   ${ZIG_BIN:-(not installed)}"
+echo "    SIMD:      $WITH_SIMD"
+echo "    Codegen:   $CODEGEN_FLAG"
+echo "    IDE:       $IDE_FLAG"
+echo "    Toolboxes: $TB_DISPLAY"
+echo "    Jobs:      $JOBS"
 
-clone_or_update() {
-    repo="$1"
-    target="$SRC_DIR/$repo"
-    if [ -d "$target/.git" ]; then
-        echo "==> Updating numkit/$repo ($RESOLVED_REF)..."
-        git -C "$target" fetch --depth 1 origin "$RESOLVED_REF"
-        git -C "$target" checkout --force FETCH_HEAD
-    else
-        echo "==> Cloning numkit/$repo ($RESOLVED_REF)..."
-        git clone --depth 1 --branch "$RESOLVED_REF" "https://github.com/numkit/$repo.git" "$target"
+# Remove obsolete legacy pre-bundle checkouts if present from older installations
+for legacy_dir in value sys ops numkit codegen; do
+    if [ -d "$SRC_DIR/$legacy_dir" ]; then
+        rm -rf "$SRC_DIR/$legacy_dir"
     fi
-}
-
-cmake_build() {
-    proj_src="$1"
-    proj_build="$proj_src/build"
-    if [ "$USE_ZIG" -eq 1 ] && [ ! -f "$proj_build/CMakeCache.txt" ] && [ -n "$NINJA_BIN" ]; then
-        "$CMAKE_BIN" -Wno-deprecated -S "$proj_src" -B "$proj_build" \
-            -G Ninja \
-            -DCMAKE_MAKE_PROGRAM="$NINJA_BIN" \
-            -DCMAKE_CXX_COMPILER="$ZIG_BIN" \
-            -DCMAKE_CXX_COMPILER_ARG1="c++" \
-            -DCMAKE_C_COMPILER="$ZIG_BIN" \
-            -DCMAKE_C_COMPILER_ARG1="cc" \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DNUMKIT_WITH_SIMD="$WITH_SIMD" \
-            -DNUMKIT_BUILD_TESTS=OFF \
-            -DNUMKIT_SYS_BUILD_TESTS=OFF
-    else
-        "$CMAKE_BIN" -Wno-deprecated -S "$proj_src" -B "$proj_build" \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DNUMKIT_WITH_SIMD="$WITH_SIMD" \
-            -DNUMKIT_BUILD_TESTS=OFF \
-            -DNUMKIT_SYS_BUILD_TESTS=OFF
-    fi
-    "$CMAKE_BIN" --build "$proj_build" --config Release --parallel "$JOBS"
-}
-
-for repo in value sys ops numkit; do
-    clone_or_update "$repo"
 done
+
+BUNDLE_SRC="$SRC_DIR/bundle"
+if [ -d "$BUNDLE_SRC/.git" ]; then
+    echo "==> Updating numkit/bundle ($RESOLVED_REF)..."
+    "$GIT_BIN" -C "$BUNDLE_SRC" remote set-url origin "$BUNDLE_URL"
+    "$GIT_BIN" -C "$BUNDLE_SRC" fetch --depth 1 origin "$RESOLVED_REF"
+    "$GIT_BIN" -C "$BUNDLE_SRC" checkout --force FETCH_HEAD
+else
+    rm -rf "$BUNDLE_SRC"
+    echo "==> Cloning numkit/bundle ($RESOLVED_REF)..."
+    if ! "$GIT_BIN" clone --depth 1 --branch "$RESOLVED_REF" "$BUNDLE_URL" "$BUNDLE_SRC"; then
+        "$GIT_BIN" clone --depth 1 "$BUNDLE_URL" "$BUNDLE_SRC"
+        "$GIT_BIN" -C "$BUNDLE_SRC" fetch --depth 1 origin "$RESOLVED_REF"
+        "$GIT_BIN" -C "$BUNDLE_SRC" checkout --force FETCH_HEAD
+    fi
+fi
+
+set -- \
+    modules/value \
+    modules/sys \
+    modules/math \
+    modules/linalg \
+    modules/ode \
+    modules/optim \
+    modules/dsp \
+    modules/io \
+    modules/hdf5 \
+    modules/str \
+    modules/time \
+    modules/table \
+    modules/crypto \
+    modules/engine \
+    modules/pkg \
+    modules/graphics \
+    modules/ide_worker
+
 if [ "$WITH_CODEGEN" -eq 1 ]; then
-    clone_or_update "codegen"
+    set -- "$@" modules/codegen
+fi
+if [ "$WITH_IDE" -eq 1 ]; then
+    set -- "$@" modules/ide
+fi
+for tb in $SELECTED_TOOLBOXES; do
+    set -- "$@" "modules/$tb"
+done
+
+echo "==> Synchronizing $# NumKit submodules..."
+"$GIT_BIN" -C "$BUNDLE_SRC" submodule sync --recursive
+"$GIT_BIN" -c protocol.file.allow=always \
+    -c url."https://github.com/".insteadOf="git@github.com:" \
+    -C "$BUNDLE_SRC" submodule update --init --depth 1 -- "$@"
+
+BUNDLE_BUILD="$BUNDLE_SRC/build"
+CMAKE_TOOLBOXES="$(printf '%s' "$SELECTED_TOOLBOXES" | tr ' ' ';')"
+
+if [ -f "$BUNDLE_BUILD/CMakeCache.txt" ]; then
+    cached_zig=0
+    if grep -q "CMAKE_CXX_COMPILER_ARG1:STRING=c++" "$BUNDLE_BUILD/CMakeCache.txt" 2>/dev/null || \
+       grep -q "CMAKE_CXX_COMPILER:FILEPATH=.*zig" "$BUNDLE_BUILD/CMakeCache.txt" 2>/dev/null; then
+        cached_zig=1
+    fi
+    if [ "$USE_ZIG" -ne "$cached_zig" ]; then
+        echo "==> Toolchain changed since previous build; resetting CMake cache..."
+        rm -rf "$BUNDLE_BUILD"
+    fi
 fi
 
-echo "==> Building numkit/numkit runtime & CLI..."
-cmake_build "$SRC_DIR/numkit"
-cp "$SRC_DIR/numkit/build/numkit" "$BIN_DIR/numkit"
-
-if [ "$WITH_CODEGEN" -eq 1 ]; then
-    echo "==> Building numkit/codegen AOT transpiler..."
-    cmake_build "$SRC_DIR/codegen"
-    cp "$SRC_DIR/codegen/build/numkit-codegen" "$BIN_DIR/numkit-codegen"
-    rm -f "$BIN_DIR/numkit_codegen"
+echo "==> Configuring NumKit bundle..."
+if [ "$USE_ZIG" -eq 1 ] && [ ! -f "$BUNDLE_BUILD/CMakeCache.txt" ] && [ -n "$NINJA_BIN" ]; then
+    "$CMAKE_BIN" -Wno-deprecated -S "$BUNDLE_SRC" -B "$BUNDLE_BUILD" \
+        -G Ninja \
+        -DCMAKE_MAKE_PROGRAM="$NINJA_BIN" \
+        -DCMAKE_CXX_COMPILER="$ZIG_BIN" \
+        -DCMAKE_CXX_COMPILER_ARG1="c++" \
+        -DCMAKE_C_COMPILER="$ZIG_BIN" \
+        -DCMAKE_C_COMPILER_ARG1="cc" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+        -DNUMKIT_WITH_SIMD="$WITH_SIMD" \
+        -DNUMKIT_BUILD_CLI=ON \
+        -DNUMKIT_BUILD_CODEGEN="$CODEGEN_FLAG" \
+        -DNUMKIT_BUILD_IDE="$IDE_FLAG" \
+        -DNUMKIT_BUILD_TESTS=OFF \
+        -DNKCAS_BUILD_TESTS=OFF \
+        -DNUMKIT_TOOLBOXES="$CMAKE_TOOLBOXES" \
+        -DNUMKIT_INSTALL_VERSION_REF="$RESOLVED_REF"
+else
+    "$CMAKE_BIN" -Wno-deprecated -S "$BUNDLE_SRC" -B "$BUNDLE_BUILD" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+        -DNUMKIT_WITH_SIMD="$WITH_SIMD" \
+        -DNUMKIT_BUILD_CLI=ON \
+        -DNUMKIT_BUILD_CODEGEN="$CODEGEN_FLAG" \
+        -DNUMKIT_BUILD_IDE="$IDE_FLAG" \
+        -DNUMKIT_BUILD_TESTS=OFF \
+        -DNKCAS_BUILD_TESTS=OFF \
+        -DNUMKIT_TOOLBOXES="$CMAKE_TOOLBOXES" \
+        -DNUMKIT_INSTALL_VERSION_REF="$RESOLVED_REF"
 fi
 
-if [ "$ALL_TOOLBOXES" -eq 1 ]; then
-    TOOLBOXES="signal wavelet stats control audio comm image"
+echo "==> Building NumKit bundle (Release, $JOBS jobs)..."
+"$CMAKE_BIN" --build "$BUNDLE_BUILD" --config Release --parallel "$JOBS"
+
+echo "==> Installing NumKit SDK & runtime into $PREFIX..."
+"$CMAKE_BIN" --install "$BUNDLE_BUILD" --prefix "$PREFIX" --config Release
+
+if [ "$KEEP_BUILD" -eq 0 ]; then
+    echo "==> Cleaning up intermediate build artifacts (pass --keep-build to retain)..."
+    rm -rf "$BUNDLE_BUILD"
 fi
 
-if [ -n "$TOOLBOXES" ]; then
-    for tb in $TOOLBOXES; do
-        clone_or_update "$tb"
-        echo "==> Building toolbox numkit/$tb..."
-        cmake_build "$SRC_DIR/$tb"
-        mkdir -p "$MOD_DIR/$tb"
-        cp "$SRC_DIR/$tb/manifest.json" "$MOD_DIR/$tb/manifest.json"
-        for ext in so dylib; do
-            if [ -f "$SRC_DIR/$tb/build/libnumkit_$tb.$ext" ]; then
-                cp "$SRC_DIR/$tb/build/libnumkit_$tb.$ext" "$MOD_DIR/$tb/"
-            elif [ -f "$SRC_DIR/$tb/build/numkit_$tb.$ext" ]; then
-                cp "$SRC_DIR/$tb/build/numkit_$tb.$ext" "$MOD_DIR/$tb/"
-            fi
-        done
-    done
+if [ ! -x "$BIN_DIR/numkit" ]; then
+    echo "Error: Installation verification failed ('$BIN_DIR/numkit' missing)." >&2
+    exit 1
 fi
+VER_OUT="$("$BIN_DIR/numkit" --version)"
 
 echo ""
-echo "==> NumKit installed successfully to $BIN_DIR/numkit"
+echo "==> NumKit installed successfully ($VER_OUT)"
+echo "    CLI:       $BIN_DIR/numkit"
 if [ "$WITH_CODEGEN" -eq 1 ]; then
-    echo "==> AOT transpiler installed to $BIN_DIR/numkit-codegen (powered by Zig C++)"
+    echo "    Codegen:   $BIN_DIR/numkit-codegen"
 fi
+if [ "$WITH_IDE" -eq 1 ]; then
+    echo "    IDE:       $BIN_DIR/numkit_ide"
+fi
+echo "    SDK CMake: $LIB_DIR/cmake/numkitSdk/numkitSdkConfig.cmake"
+echo ""
 echo "    Add to your PATH:"
 echo "      export PATH=\"$BIN_DIR:\$PATH\""

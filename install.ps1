@@ -1,166 +1,79 @@
-# install.ps1 — Official Windows PowerShell bootstrapper for NumKit
+﻿# install.ps1 — Official Windows PowerShell source bootstrapper for NumKit
 param(
-    [string]$Prefix = "$HOME\.numkit",
+    [string]$Prefix = $(if ($env:NUMKIT_PREFIX) { $env:NUMKIT_PREFIX } else { "$HOME\.numkit" }),
     [string]$Version = "",
     [switch]$Head = $false,
     [switch]$NoSimd = $false,
     [switch]$NoCodegen = $false,
+    [switch]$WithIde = $false,
     [switch]$AllToolboxes = $false,
     [string[]]$Toolboxes = @(),
+    [ValidateSet("auto", "msvc", "zig", "all")]
+    [string]$Compiler = "auto",
     [switch]$UseZig = $false,
+    [switch]$KeepBuild = $false,
+    [switch]$NoPathUpdate = $false,
     [int]$Jobs = [Environment]::ProcessorCount
 )
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
-Add-Type -AssemblyName System.IO.Compression.FileSystem
 
+$Prefix       = [System.IO.Path]::GetFullPath($Prefix)
 $srcDir       = Join-Path $Prefix "src"
 $binDir       = Join-Path $Prefix "bin"
+$libDir       = Join-Path $Prefix "lib"
+$incDir       = Join-Path $Prefix "include"
 $modDir       = Join-Path $Prefix "modules"
 $toolchainDir = Join-Path $Prefix "toolchain"
-New-Item -ItemType Directory -Force -Path $srcDir, $binDir, $modDir, $toolchainDir | Out-Null
+New-Item -ItemType Directory -Force -Path $srcDir, $binDir, $libDir, $incDir, $modDir, $toolchainDir | Out-Null
 
-function Invoke-FastDownload([string]$url, [string]$outFile) {
-    $curlExe = "$env:SystemRoot\System32\curl.exe"
-    if (Test-Path $curlExe) {
-        & $curlExe -fL --retry 3 -o $outFile $url | Out-Host
-        if ($LASTEXITCODE -eq 0 -and (Test-Path $outFile)) { return }
-    }
-    Invoke-WebRequest -Uri $url -OutFile $outFile -UseBasicParsing | Out-Null
-}
+$bundleUrl = if ($env:NUMKIT_BUNDLE_URL) { $env:NUMKIT_BUNDLE_URL } else { "https://github.com/numkit/bundle.git" }
+$baseUrl   = if ($env:NUMKIT_INSTALL_BASE_URL) { $env:NUMKIT_INSTALL_BASE_URL.TrimEnd('/') } else { "https://raw.githubusercontent.com/numkit/install/main" }
 
-function Invoke-FastExtract([string]$zipPath, [string]$destDir) {
-    if (Test-Path $destDir) { Remove-Item -Recurse -Force $destDir }
-    New-Item -ItemType Directory -Force -Path $destDir | Out-Null
-    $tarExe = "$env:SystemRoot\System32\tar.exe"
-    if (Test-Path $tarExe) {
-        & $tarExe -xf $zipPath -C $destDir | Out-Host
-        if ($LASTEXITCODE -eq 0) { return }
-    }
-    [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $destDir)
-}
+$officialToolboxes = @("signal", "control", "stats", "wavelet", "audio", "comm", "image", "cas")
 
-function Ensure-Git {
-    $cmd = Get-Command git -ErrorAction SilentlyContinue
-    if ($cmd) { return $cmd.Source }
-    $candidates = @(
-        "C:\Program Files\Git\cmd\git.exe",
-        "C:\Program Files\Git\bin\git.exe",
-        "C:\Program Files (x86)\Git\cmd\git.exe"
-    )
-    foreach ($c in $candidates) {
-        if (Test-Path $c) { return $c }
-    }
-    if (Get-Command winget -ErrorAction SilentlyContinue) {
-        Write-Host "==> Installing Git via winget..." -ForegroundColor Yellow
-        winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements | Out-Host
-        if (Test-Path "C:\Program Files\Git\cmd\git.exe") {
-            return "C:\Program Files\Git\cmd\git.exe"
+$selectedToolboxes = @()
+if ($AllToolboxes) {
+    $selectedToolboxes = $officialToolboxes
+} elseif ($Toolboxes.Count -gt 0) {
+    foreach ($item in $Toolboxes) {
+        foreach ($raw in ($item -split "[,\s;]+" | Where-Object { $_ -ne "" })) {
+            $clean = $raw.Trim().ToLowerInvariant()
+            if ($clean.StartsWith("numkit-")) { $clean = $clean.Substring(7) }
+            if ($officialToolboxes -notcontains $clean) {
+                throw "Unknown official toolbox '$raw'. Valid toolboxes: $($officialToolboxes -join ', '). For third-party plugins, run 'numkit pkg install <repo>' after installation."
+            }
+            if ($selectedToolboxes -notcontains $clean) {
+                $selectedToolboxes += $clean
+            }
         }
     }
-    throw "Git not found. Please install Git (https://git-scm.com/)."
 }
 
-function Ensure-Zig {
-    $portableZig = Join-Path $toolchainDir "zig\zig.exe"
-    if (Test-Path $portableZig) { return $portableZig }
-
-    $cmd = Get-Command zig -ErrorAction SilentlyContinue
-    if ($cmd) { return $cmd.Source }
-
-    $zigVer = "0.13.0"
-    $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "aarch64" } else { "x86_64" }
-    $zipName = "zig-windows-$arch-$zigVer"
-    $url = "https://ziglang.org/download/$zigVer/$zipName.zip"
-    $zipPath = Join-Path $toolchainDir "$zipName.zip"
-    $extractDir = Join-Path $toolchainDir "zig_tmp"
-    $destDir = Join-Path $toolchainDir "zig"
-
-    Write-Host "==> Downloading portable Zig C++ toolchain ($zigVer)..." -ForegroundColor Cyan
-    Invoke-FastDownload $url $zipPath
-    Write-Host "==> Extracting Zig C++ toolchain..." -ForegroundColor Cyan
-    Invoke-FastExtract $zipPath $extractDir
-    if (Test-Path $destDir) { Remove-Item -Recurse -Force $destDir }
-    Move-Item -Path (Join-Path $extractDir $zipName) -Destination $destDir
-    Remove-Item -Recurse -Force $extractDir, $zipPath -ErrorAction SilentlyContinue
-    return $portableZig
-}
-
-function Ensure-CMake {
-    $portableCMake = Join-Path $toolchainDir "cmake\bin\cmake.exe"
-    if (Test-Path $portableCMake) { return $portableCMake }
-
-    $cmd = Get-Command cmake -ErrorAction SilentlyContinue
-    if ($cmd) { return $cmd.Source }
-
-    $candidates = @(
-        "C:\Program Files\CMake\bin\cmake.exe",
-        "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe",
-        "C:\Program Files\Microsoft Visual Studio\2022\Professional\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe",
-        "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe",
-        "C:\Program Files\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
-    )
-    foreach ($c in $candidates) {
-        if (Test-Path $c) { return $c }
+function Resolve-ToolchainScript {
+    if ($PSScriptRoot) {
+        $localTc = Join-Path $PSScriptRoot "windows\ps1\toolchain.ps1"
+        if (Test-Path $localTc) { return $localTc }
     }
-
-    $cmakeVer = "3.30.5"
-    $zipName = "cmake-$cmakeVer-windows-x86_64"
-    $url = "https://github.com/Kitware/CMake/releases/download/v$cmakeVer/$zipName.zip"
-    $zipPath = Join-Path $toolchainDir "$zipName.zip"
-    $extractDir = Join-Path $toolchainDir "cmake_tmp"
-    $destDir = Join-Path $toolchainDir "cmake"
-
-    Write-Host "==> Downloading portable CMake ($cmakeVer)..." -ForegroundColor Cyan
-    Invoke-FastDownload $url $zipPath
-    Invoke-FastExtract $zipPath $extractDir
-    if (Test-Path $destDir) { Remove-Item -Recurse -Force $destDir }
-    Move-Item -Path (Join-Path $extractDir $zipName) -Destination $destDir
-    Remove-Item -Recurse -Force $extractDir, $zipPath -ErrorAction SilentlyContinue
-    return $portableCMake
-}
-
-function Ensure-Ninja {
-    $portableNinja = Join-Path $toolchainDir "ninja\ninja.exe"
-    if (Test-Path $portableNinja) { return $portableNinja }
-
-    $cmd = Get-Command ninja -ErrorAction SilentlyContinue
-    if ($cmd) { return $cmd.Source }
-
-    $candidates = @(
-        "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe",
-        "C:\Program Files\Microsoft Visual Studio\2022\Professional\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe",
-        "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe",
-        "C:\Program Files\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe"
-    )
-    foreach ($c in $candidates) {
-        if (Test-Path $c) { return $c }
+    $cacheDir = Join-Path $toolchainDir "scripts\windows\ps1"
+    New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+    $dest = Join-Path $cacheDir "toolchain.ps1"
+    $url  = "$baseUrl/windows/ps1/toolchain.ps1"
+    $curlExe = "$env:SystemRoot\System32\curl.exe"
+    if (Test-Path $curlExe) {
+        & $curlExe -fsSL --retry 3 -o $dest $url | Out-Host
     }
-
-    $ninjaVer = "1.12.1"
-    $url = "https://github.com/ninja-build/ninja/releases/download/v$ninjaVer/ninja-win.zip"
-    $zipPath = Join-Path $toolchainDir "ninja-win.zip"
-    $destDir = Join-Path $toolchainDir "ninja"
-
-    Write-Host "==> Downloading portable Ninja ($ninjaVer)..." -ForegroundColor Cyan
-    Invoke-FastDownload $url $zipPath
-    Invoke-FastExtract $zipPath $destDir
-    Remove-Item -Force $zipPath -ErrorAction SilentlyContinue
-    return $portableNinja
-}
-
-function Test-HasMsvc {
-    $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
-    if (-not (Test-Path $vswhere)) { return $false }
-    $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null
-    return (-not [string]::IsNullOrWhiteSpace($vsPath))
+    if (-not (Test-Path $dest)) {
+        Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing | Out-Null
+    }
+    return $dest
 }
 
 function Resolve-NumKitVersion([string]$gitExe) {
     if ($Head -or ($env:NUMKIT_HEAD -eq "1")) { return "main" }
     if (-not [string]::IsNullOrWhiteSpace($Version)) { return $Version.Trim() }
-    $rawTags = & $gitExe ls-remote --tags --refs "https://github.com/numkit/numkit.git" 2>$null
+    $rawTags = & $gitExe ls-remote --tags --refs $bundleUrl 2>$null
     $bestVer = $null
     $bestRaw = ""
     foreach ($line in $rawTags) {
@@ -180,133 +93,200 @@ function Resolve-NumKitVersion([string]$gitExe) {
     return "main"
 }
 
-$git   = Ensure-Git
+$compilerMode    = if ($UseZig) { "zig" } else { $Compiler }
+$toolchainScript = Resolve-ToolchainScript
+$tc              = & $toolchainScript -Prefix $Prefix -Compiler $compilerMode -NoPathUpdate:$NoPathUpdate -PassThru
+
+$git            = $tc.Git
+$cmake          = $tc.CMake
+$ninja          = $tc.Ninja
+$zig            = $tc.Zig
+$useZigForBuild = [bool]$tc.UseZig
+
 $resolvedRef = Resolve-NumKitVersion $git
 Set-Content -Path (Join-Path $Prefix "VERSION") -Value $resolvedRef -Encoding Ascii -NoNewline
 
-$cmake = Ensure-CMake
-$zig   = Ensure-Zig
-$hasMsvc = Test-HasMsvc
-$useZigForBuild = $UseZig -or (-not $hasMsvc)
-$ninja = if ($useZigForBuild) { Ensure-Ninja } else { "" }
-$simdFlag = if ($NoSimd) { "OFF" } else { "ON" }
+$simdFlag    = if ($NoSimd) { "OFF" } else { "ON" }
+$codegenFlag = if ($NoCodegen) { "OFF" } else { "ON" }
+$ideFlag     = if ($WithIde) { "ON" } else { "OFF" }
+$tbDisplay   = if ($selectedToolboxes.Count -gt 0) { $selectedToolboxes -join ", " } else { "(none)" }
 
 Write-Host "==> NumKit Windows Source Installer" -ForegroundColor Cyan
 Write-Host "    Prefix:    $Prefix"
-Write-Host "    Version:   $resolvedRef"
+Write-Host "    Bundle:    $bundleUrl ($resolvedRef)"
 Write-Host "    CMake:     $cmake"
-Write-Host "    Zig C++:   $zig"
-Write-Host "    Toolchain: $(if ($useZigForBuild) { 'Zig C++ + Ninja' } else { 'MSVC + Zig AOT' })"
+Write-Host "    Zig C++:   $(if ($zig) { $zig } else { '(not installed)' })"
+Write-Host "    Toolchain: $(if ($useZigForBuild) { 'Zig C++ + Ninja' } else { 'MSVC' })"
 Write-Host "    SIMD:      $simdFlag"
+Write-Host "    Codegen:   $codegenFlag"
+Write-Host "    IDE:       $ideFlag"
+Write-Host "    Toolboxes: $tbDisplay"
 Write-Host "    Jobs:      $Jobs"
 
-function Sync-Repo([string]$name) {
-    $target = Join-Path $srcDir $name
-    if (Test-Path (Join-Path $target ".git")) {
-        Write-Host "==> Updating numkit/$name ($resolvedRef)..." -ForegroundColor Yellow
-        & $git -C $target fetch --depth 1 origin $resolvedRef | Out-Host
-        & $git -C $target checkout --force FETCH_HEAD | Out-Host
-    } else {
-        Write-Host "==> Cloning numkit/$name ($resolvedRef)..." -ForegroundColor Green
-        & $git clone --depth 1 --branch $resolvedRef "https://github.com/numkit/$name.git" $target | Out-Host
+# Remove obsolete legacy pre-bundle checkouts if present from older installations
+foreach ($legacyDir in @("value", "sys", "ops", "numkit", "codegen")) {
+    $legacyPath = Join-Path $srcDir $legacyDir
+    if (Test-Path $legacyPath) {
+        Remove-Item -Recurse -Force $legacyPath -ErrorAction SilentlyContinue
     }
 }
 
-function Invoke-CMakeBuild([string]$projSrc) {
-    $projBuild = Join-Path $projSrc "build"
-    $cfgArgs = @(
-        "-Wno-deprecated",
-        "-S", $projSrc,
-        "-B", $projBuild,
-        "-DCMAKE_BUILD_TYPE=Release",
-        "-DNUMKIT_WITH_SIMD=$simdFlag",
-        "-DNUMKIT_BUILD_TESTS=OFF",
-        "-DNUMKIT_SYS_BUILD_TESTS=OFF"
-    )
-    if ($useZigForBuild -and -not (Test-Path (Join-Path $projBuild "CMakeCache.txt"))) {
-        $cfgArgs += @(
-            "-G", "Ninja",
-            "-DCMAKE_MAKE_PROGRAM=$ninja",
-            "-DCMAKE_CXX_COMPILER=$zig",
-            "-DCMAKE_CXX_COMPILER_ARG1=c++",
-            "-DCMAKE_C_COMPILER=$zig",
-            "-DCMAKE_C_COMPILER_ARG1=cc"
-        )
+$bundleSrc = Join-Path $srcDir "bundle"
+if (Test-Path (Join-Path $bundleSrc ".git")) {
+    Write-Host "==> Updating numkit/bundle ($resolvedRef)..." -ForegroundColor Yellow
+    & $git -C $bundleSrc remote set-url origin $bundleUrl | Out-Host
+    & $git -C $bundleSrc fetch --depth 1 origin $resolvedRef | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Failed to fetch '$resolvedRef' from $bundleUrl" }
+    & $git -C $bundleSrc checkout --force FETCH_HEAD | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Failed to checkout FETCH_HEAD in $bundleSrc" }
+} else {
+    if (Test-Path $bundleSrc) { Remove-Item -Recurse -Force $bundleSrc }
+    Write-Host "==> Cloning numkit/bundle ($resolvedRef)..." -ForegroundColor Green
+    & $git clone --depth 1 --branch $resolvedRef $bundleUrl $bundleSrc | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        & $git clone --depth 1 $bundleUrl $bundleSrc | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Failed to clone $bundleUrl" }
+        & $git -C $bundleSrc fetch --depth 1 origin $resolvedRef | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Failed to fetch '$resolvedRef' from $bundleUrl" }
+        & $git -C $bundleSrc checkout --force FETCH_HEAD | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Failed to checkout '$resolvedRef'" }
     }
-    & $cmake @cfgArgs | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "CMake configure failed for $projSrc" }
-    & $cmake --build $projBuild --config Release --parallel $Jobs | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "CMake build failed for $projSrc" }
-    return $projBuild
 }
 
-function Find-BuiltBinary([string]$buildDir, [string]$fileName) {
-    $candidates = @(
-        (Join-Path $buildDir "Release\$fileName"),
-        (Join-Path $buildDir "bin\Release\$fileName"),
-        (Join-Path $buildDir "bin\$fileName"),
-        (Join-Path $buildDir $fileName)
-    )
-    foreach ($c in $candidates) {
-        if (Test-Path $c) { return $c }
-    }
-    $found = Get-ChildItem -Path $buildDir -Filter $fileName -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($found) { return $found.FullName }
-    throw "Could not find built binary '$fileName' under $buildDir"
-}
-
-$coreRepos = @("value", "sys", "ops", "numkit")
-if (-not $NoCodegen) { $coreRepos += "codegen" }
-foreach ($repo in $coreRepos) {
-    Sync-Repo $repo
-}
-
-Write-Host "==> Building numkit/numkit runtime & CLI..." -ForegroundColor Cyan
-$coreBuild = Invoke-CMakeBuild (Join-Path $srcDir "numkit")
-$exePath = Find-BuiltBinary $coreBuild "numkit.exe"
-Copy-Item -Force $exePath (Join-Path $binDir "numkit.exe")
-
+$submodules = @(
+    "modules/value",
+    "modules/sys",
+    "modules/math",
+    "modules/linalg",
+    "modules/ode",
+    "modules/optim",
+    "modules/dsp",
+    "modules/io",
+    "modules/hdf5",
+    "modules/str",
+    "modules/time",
+    "modules/table",
+    "modules/crypto",
+    "modules/engine",
+    "modules/pkg",
+    "modules/graphics",
+    "modules/ide_worker"
+)
 if (-not $NoCodegen) {
-    Write-Host "==> Building numkit/codegen AOT transpiler..." -ForegroundColor Cyan
-    $cgBuild = Invoke-CMakeBuild (Join-Path $srcDir "codegen")
-    $cgExe = Find-BuiltBinary $cgBuild "numkit-codegen.exe"
-    Copy-Item -Force $cgExe (Join-Path $binDir "numkit-codegen.exe")
-    Remove-Item -Force (Join-Path $binDir "numkit_codegen.exe") -ErrorAction SilentlyContinue
+    $submodules += "modules/codegen"
+}
+if ($WithIde) {
+    $submodules += "modules/ide"
+}
+foreach ($tb in $selectedToolboxes) {
+    $submodules += "modules/$tb"
 }
 
-$selectedToolboxes = @()
-if ($AllToolboxes) {
-    $selectedToolboxes = @("signal", "wavelet", "stats", "control", "audio", "comm", "image")
-} elseif ($Toolboxes.Count -gt 0) {
-    foreach ($item in $Toolboxes) {
-        $selectedToolboxes += ($item -split "," | Where-Object { $_ -ne "" })
+Write-Host "==> Synchronizing $($submodules.Count) NumKit submodules..." -ForegroundColor Cyan
+& $git -C $bundleSrc submodule sync --recursive | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "git submodule sync failed" }
+
+$subArgs = @(
+    "-c", "protocol.file.allow=always",
+    "-c", "url.https://github.com/.insteadOf=git@github.com:",
+    "-C", $bundleSrc,
+    "submodule", "update", "--init", "--depth", "1", "--"
+) + $submodules
+& $git @subArgs | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
+
+$bundleBuild    = Join-Path $bundleSrc "build"
+$cmakeToolboxes = $selectedToolboxes -join ";"
+
+$cacheFile = Join-Path $bundleBuild "CMakeCache.txt"
+if (Test-Path $cacheFile) {
+    $cacheContent = Get-Content -Raw $cacheFile
+    $cachedUsesZig = ($cacheContent -match "CMAKE_CXX_COMPILER:FILEPATH=.*zig") -or ($cacheContent -match "CMAKE_CXX_COMPILER_ARG1:STRING=c\+\+")
+    $cachedIsNinja = ($cacheContent -match "CMAKE_GENERATOR:INTERNAL=Ninja")
+    if (($useZigForBuild -and (-not $cachedUsesZig -or -not $cachedIsNinja)) -or ((-not $useZigForBuild) -and $cachedUsesZig)) {
+        Write-Host "==> Toolchain changed since previous build; resetting CMake cache..." -ForegroundColor Yellow
+        Remove-Item -Recurse -Force $bundleBuild
     }
 }
 
-foreach ($tb in $selectedToolboxes) {
-    Sync-Repo $tb
-    Write-Host "==> Building toolbox numkit/$tb..." -ForegroundColor Cyan
-    $tbSrc = Join-Path $srcDir $tb
-    $tbBuild = Invoke-CMakeBuild $tbSrc
-    $tbModDir = Join-Path $modDir $tb
-    New-Item -ItemType Directory -Force -Path $tbModDir | Out-Null
-    Copy-Item -Force (Join-Path $tbSrc "manifest.json") (Join-Path $tbModDir "manifest.json")
-    $dllPath = Find-BuiltBinary $tbBuild "numkit_$tb.dll"
-    Copy-Item -Force $dllPath (Join-Path $tbModDir "numkit_$tb.dll")
+$cfgArgs = @(
+    "-Wno-deprecated",
+    "-S", $bundleSrc,
+    "-B", $bundleBuild,
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DCMAKE_INSTALL_PREFIX=$Prefix",
+    "-DNUMKIT_WITH_SIMD=$simdFlag",
+    "-DNUMKIT_BUILD_CLI=ON",
+    "-DNUMKIT_BUILD_CODEGEN=$codegenFlag",
+    "-DNUMKIT_BUILD_IDE=$ideFlag",
+    "-DNUMKIT_BUILD_TESTS=OFF",
+    "-DNKCAS_BUILD_TESTS=OFF",
+    "-DNUMKIT_TOOLBOXES=$cmakeToolboxes",
+    "-DNUMKIT_INSTALL_VERSION_REF=$resolvedRef"
+)
+if ($useZigForBuild -and -not (Test-Path (Join-Path $bundleBuild "CMakeCache.txt"))) {
+    $cfgArgs += @(
+        "-G", "Ninja",
+        "-DCMAKE_MAKE_PROGRAM=$ninja",
+        "-DCMAKE_CXX_COMPILER=$zig",
+        "-DCMAKE_CXX_COMPILER_ARG1=c++",
+        "-DCMAKE_C_COMPILER=$zig",
+        "-DCMAKE_C_COMPILER_ARG1=cc"
+    )
 }
 
-# Add ~/.numkit/bin to User PATH if not already present
-$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-if (-not $userPath) { $userPath = "" }
-if ($userPath -notlike "*$binDir*") {
-    $newPath = if ([string]::IsNullOrWhiteSpace($userPath)) { $binDir } else { "$userPath;$binDir" }
-    [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
-    $env:Path = "$env:Path;$binDir"
-    Write-Host "==> Added '$binDir' to your User PATH." -ForegroundColor Green
+Write-Host "==> Configuring NumKit bundle..." -ForegroundColor Cyan
+& $cmake @cfgArgs | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "CMake configure failed for NumKit bundle" }
+
+Write-Host "==> Building NumKit bundle (Release, $Jobs jobs)..." -ForegroundColor Cyan
+& $cmake --build $bundleBuild --config Release --parallel $Jobs | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "CMake build failed for NumKit bundle" }
+
+Write-Host "==> Installing NumKit SDK & runtime into $Prefix..." -ForegroundColor Cyan
+& $cmake --install $bundleBuild --prefix $Prefix --config Release | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "CMake install failed for NumKit bundle" }
+
+if (-not $KeepBuild) {
+    Write-Host "==> Cleaning up intermediate build artifacts (pass -KeepBuild to retain)..." -ForegroundColor DarkGray
+    Remove-Item -Recurse -Force $bundleBuild -ErrorAction SilentlyContinue
+}
+
+$installedExe = Join-Path $binDir "numkit.exe"
+if (-not (Test-Path $installedExe)) {
+    throw "Installation verification failed: '$installedExe' was not produced."
+}
+$verOut = & $installedExe --version
+if ($LASTEXITCODE -ne 0) {
+    throw "Installation smoke-test failed: '$installedExe --version' exited with code $LASTEXITCODE."
+}
+
+if (-not $NoPathUpdate) {
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if (-not $userPath) { $userPath = "" }
+    $pathEntries = $userPath -split ";" | Where-Object { $_ -ne "" }
+    $alreadyInPath = $false
+    foreach ($entry in $pathEntries) {
+        if ($entry.TrimEnd('\') -ieq $binDir.TrimEnd('\')) {
+            $alreadyInPath = $true
+            break
+        }
+    }
+    if (-not $alreadyInPath) {
+        $newPath = if ([string]::IsNullOrWhiteSpace($userPath)) { $binDir } else { "$userPath;$binDir" }
+        [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
+        $env:Path = "$env:Path;$binDir"
+        Write-Host "==> Added '$binDir' to your User PATH." -ForegroundColor Green
+    }
 }
 
 Write-Host ""
-Write-Host "==> NumKit installed successfully to $binDir\numkit.exe" -ForegroundColor Green
+Write-Host "==> NumKit installed successfully ($verOut)" -ForegroundColor Green
+Write-Host "    CLI:       $installedExe" -ForegroundColor Green
 if (-not $NoCodegen) {
-    Write-Host "==> AOT transpiler installed to $binDir\numkit-codegen.exe (powered by Zig C++)" -ForegroundColor Green
+    Write-Host "    Codegen:   $(Join-Path $binDir 'numkit-codegen.exe')" -ForegroundColor Green
 }
+if ($WithIde) {
+    Write-Host "    IDE:       $(Join-Path $binDir 'numkit_ide.exe')" -ForegroundColor Green
+}
+Write-Host "    SDK CMake: $(Join-Path $libDir 'cmake\numkitSdk\numkitSdkConfig.cmake')" -ForegroundColor Green
