@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=NumKit
+GenericName=Scientific Computing Environment
+Comment=High-performance numerical & symbolic computing runtime and IDE
+Exec=numkit_ide %F
+TryExec=numkit_ide
+Icon=numkit
+Terminal=false
+Categories=Science;Math;Development;IDE;
+MimeType=text/x-matlab;text/x-octave;
+StartupWMClass=numkit_ide

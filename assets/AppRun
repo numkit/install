@@ -1,0 +1,56 @@
+#!/usr/bin/env sh
+# AppRun — Multi-call entrypoint for NumKit Linux AppImage
+set -eu
+
+HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+export NUMKIT_PREFIX="$HERE/usr"
+export NUMKIT_MODULES_PATH="$HERE/usr/modules"
+export PATH="$HERE/usr/bin:$PATH"
+if [ -d "$HERE/usr/lib" ]; then
+    export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+
+INVOKED_AS="$(basename -- "${ARGV0:-$0}")"
+case "$INVOKED_AS" in
+    numkit|nk)
+        exec "$HERE/usr/bin/numkit" "$@"
+        ;;
+    numkit-codegen)
+        exec "$HERE/usr/bin/numkit-codegen" "$@"
+        ;;
+    numkit_figure)
+        exec "$HERE/usr/bin/numkit_figure" "$@"
+        ;;
+    numkit_inspector)
+        exec "$HERE/usr/bin/numkit_inspector" "$@"
+        ;;
+    numkit_ide)
+        exec "$HERE/usr/bin/numkit_ide" "$@"
+        ;;
+esac
+
+if [ $# -gt 0 ]; then
+    case "$1" in
+        --cli)
+            shift
+            exec "$HERE/usr/bin/numkit" "$@"
+            ;;
+        --codegen)
+            shift
+            exec "$HERE/usr/bin/numkit-codegen" "$@"
+            ;;
+        --ide)
+            shift
+            exec "$HERE/usr/bin/numkit_ide" "$@"
+            ;;
+        -e|--eval|-v|--version|-h|--help|pkg|build)
+            exec "$HERE/usr/bin/numkit" "$@"
+            ;;
+    esac
+fi
+
+if [ -x "$HERE/usr/bin/numkit_ide" ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
+    exec "$HERE/usr/bin/numkit_ide" "$@"
+fi
+
+exec "$HERE/usr/bin/numkit" "$@"

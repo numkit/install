@@ -5,7 +5,9 @@ param(
     [switch]$Head = $false,
     [switch]$NoSimd = $false,
     [switch]$NoCodegen = $false,
+    [switch]$NoIde = $false,
     [switch]$WithIde = $false,
+    [switch]$NoToolboxes = $false,
     [switch]$AllToolboxes = $false,
     [string[]]$Toolboxes = @(),
     [ValidateSet("auto", "msvc", "zig", "all")]
@@ -25,6 +27,7 @@ $binDir       = Join-Path $Prefix "bin"
 $libDir       = Join-Path $Prefix "lib"
 $incDir       = Join-Path $Prefix "include"
 $modDir       = Join-Path $Prefix "modules"
+$cacheDir     = Join-Path $Prefix "cache"
 $toolchainDir = Join-Path $Prefix "toolchain"
 New-Item -ItemType Directory -Force -Path $srcDir, $binDir, $libDir, $incDir, $modDir, $toolchainDir | Out-Null
 
@@ -34,9 +37,9 @@ $baseUrl   = if ($env:NUMKIT_INSTALL_BASE_URL) { $env:NUMKIT_INSTALL_BASE_URL.Tr
 $officialToolboxes = @("signal", "control", "stats", "wavelet", "audio", "comm", "image", "cas")
 
 $selectedToolboxes = @()
-if ($AllToolboxes) {
-    $selectedToolboxes = $officialToolboxes
-} elseif ($Toolboxes.Count -gt 0) {
+if ($NoToolboxes) {
+    $selectedToolboxes = @()
+} elseif ($Toolboxes.Count -gt 0 -and -not $AllToolboxes) {
     foreach ($item in $Toolboxes) {
         foreach ($raw in ($item -split "[,\s;]+" | Where-Object { $_ -ne "" })) {
             $clean = $raw.Trim().ToLowerInvariant()
@@ -49,16 +52,20 @@ if ($AllToolboxes) {
             }
         }
     }
+} else {
+    $selectedToolboxes = $officialToolboxes
 }
+
+$buildIde = (-not $NoIde) -or $WithIde
 
 function Resolve-ToolchainScript {
     if ($PSScriptRoot) {
         $localTc = Join-Path $PSScriptRoot "windows\ps1\toolchain.ps1"
         if (Test-Path $localTc) { return $localTc }
     }
-    $cacheDir = Join-Path $toolchainDir "scripts\windows\ps1"
-    New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
-    $dest = Join-Path $cacheDir "toolchain.ps1"
+    $tcCache = Join-Path $toolchainDir "scripts\windows\ps1"
+    New-Item -ItemType Directory -Force -Path $tcCache | Out-Null
+    $dest = Join-Path $tcCache "toolchain.ps1"
     $url  = "$baseUrl/windows/ps1/toolchain.ps1"
     $curlExe = "$env:SystemRoot\System32\curl.exe"
     if (Test-Path $curlExe) {
@@ -108,7 +115,7 @@ Set-Content -Path (Join-Path $Prefix "VERSION") -Value $resolvedRef -Encoding As
 
 $simdFlag    = if ($NoSimd) { "OFF" } else { "ON" }
 $codegenFlag = if ($NoCodegen) { "OFF" } else { "ON" }
-$ideFlag     = if ($WithIde) { "ON" } else { "OFF" }
+$ideFlag     = if ($buildIde) { "ON" } else { "OFF" }
 $tbDisplay   = if ($selectedToolboxes.Count -gt 0) { $selectedToolboxes -join ", " } else { "(none)" }
 
 Write-Host "==> NumKit Windows Source Installer" -ForegroundColor Cyan
@@ -123,12 +130,15 @@ Write-Host "    IDE:       $ideFlag"
 Write-Host "    Toolboxes: $tbDisplay"
 Write-Host "    Jobs:      $Jobs"
 
-# Remove obsolete legacy pre-bundle checkouts if present from older installations
-foreach ($legacyDir in @("value", "sys", "ops", "numkit", "codegen")) {
-    $legacyPath = Join-Path $srcDir $legacyDir
-    if (Test-Path $legacyPath) {
-        Remove-Item -Recurse -Force $legacyPath -ErrorAction SilentlyContinue
+# Clean obsolete pre-bundle checkouts in <prefix>/src/* (keep only src/bundle) and stale pkg build cache
+if (Test-Path $srcDir) {
+    Get-ChildItem -Force $srcDir | Where-Object { $_.Name -ine "bundle" } | ForEach-Object {
+        Write-Host "==> Removing legacy source directory '$($_.FullName)'..." -ForegroundColor DarkGray
+        Remove-Item -Recurse -Force $_.FullName -ErrorAction SilentlyContinue
     }
+}
+if (Test-Path $cacheDir) {
+    Remove-Item -Recurse -Force $cacheDir -ErrorAction SilentlyContinue
 }
 
 $bundleSrc = Join-Path $srcDir "bundle"
@@ -175,7 +185,7 @@ $submodules = @(
 if (-not $NoCodegen) {
     $submodules += "modules/codegen"
 }
-if ($WithIde) {
+if ($buildIde) {
     $submodules += "modules/ide"
 }
 foreach ($tb in $selectedToolboxes) {
@@ -243,6 +253,26 @@ Write-Host "==> Building NumKit bundle (Release, $Jobs jobs)..." -ForegroundColo
 & $cmake --build $bundleBuild --config Release --parallel $Jobs | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "CMake build failed for NumKit bundle" }
 
+# Remove pre-existing directories for selected toolboxes and any ABI-incompatible legacy plugins
+foreach ($tb in $selectedToolboxes) {
+    $tbTarget = Join-Path $modDir $tb
+    if (Test-Path $tbTarget) {
+        Remove-Item -Recurse -Force $tbTarget -ErrorAction SilentlyContinue
+    }
+}
+if (Test-Path $modDir) {
+    Get-ChildItem -Directory $modDir | ForEach-Object {
+        $mf = Join-Path $_.FullName "manifest.json"
+        if (Test-Path $mf) {
+            $mfRaw = Get-Content -Raw $mf -ErrorAction SilentlyContinue
+            if ($mfRaw -notmatch '"abi_version"\s*:\s*3\b') {
+                Write-Host "==> Removing ABI-incompatible legacy plugin '$($_.Name)'..." -ForegroundColor Yellow
+                Remove-Item -Recurse -Force $_.FullName -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
+
 Write-Host "==> Installing NumKit SDK & runtime into $Prefix..." -ForegroundColor Cyan
 & $cmake --install $bundleBuild --prefix $Prefix --config Release | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "CMake install failed for NumKit bundle" }
@@ -286,7 +316,8 @@ Write-Host "    CLI:       $installedExe" -ForegroundColor Green
 if (-not $NoCodegen) {
     Write-Host "    Codegen:   $(Join-Path $binDir 'numkit-codegen.exe')" -ForegroundColor Green
 }
-if ($WithIde) {
+if ($buildIde) {
     Write-Host "    IDE:       $(Join-Path $binDir 'numkit_ide.exe')" -ForegroundColor Green
 }
+Write-Host "    Toolboxes: $tbDisplay" -ForegroundColor Green
 Write-Host "    SDK CMake: $(Join-Path $libDir 'cmake\numkitSdk\numkitSdkConfig.cmake')" -ForegroundColor Green

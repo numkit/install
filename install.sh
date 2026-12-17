@@ -9,7 +9,8 @@ VERSION_REF=""
 FORCE_HEAD="${NUMKIT_HEAD:-0}"
 WITH_SIMD="ON"
 WITH_CODEGEN=1
-WITH_IDE=0
+WITH_IDE=1
+NO_TOOLBOXES=0
 ALL_TOOLBOXES=0
 TOOLBOXES=""
 COMPILER_MODE="auto"
@@ -23,16 +24,20 @@ print_help() {
     cat <<'EOF'
 Usage: install.sh [options]
 
+By default, installs the full NumKit suite: core runtime, CLI, AOT transpiler
+(numkit-codegen), desktop IDE (numkit_ide), C++/CMake SDK, and all 8 official
+domain toolboxes (signal, control, stats, wavelet, audio, comm, image, cas).
+
 Options:
   --prefix <dir>                     Installation prefix (default: $NUMKIT_PREFIX or ~/.numkit)
   --version <ref>                    Git tag, branch, or commit to install
   --head                             Install latest 'main' branch instead of latest release tag
-  --no-simd                          Disable Google Highway SIMD acceleration
-  --no-codegen                       Skip building numkit-codegen AOT C++20 transpiler
-  --with-ide                         Build and install NumKit desktop IDE (numkit_ide)
-  --all-toolboxes                    Build and install all 8 official domain toolboxes
-  --toolboxes <list>                 Comma-separated list of official toolboxes
+  --no-toolboxes                     Skip building official domain toolboxes
+  --toolboxes <list>                 Build only a comma-separated subset of official toolboxes
                                      (signal,control,stats,wavelet,audio,comm,image,cas)
+  --no-ide                           Skip building NumKit desktop IDE (numkit_ide)
+  --no-codegen                       Skip building numkit-codegen AOT C++20 transpiler
+  --no-simd                          Disable Google Highway SIMD acceleration
   --compiler <auto|system|zig|all>   Toolchain compiler mode (default: auto)
   --use-zig                          Shorthand for '--compiler zig' (portable Zig C++ + Ninja)
   --keep-build                       Retain intermediate CMake build directory after install
@@ -63,12 +68,21 @@ while [ $# -gt 0 ]; do
             WITH_CODEGEN=0
             shift
             ;;
+        --no-ide)
+            WITH_IDE=0
+            shift
+            ;;
         --with-ide)
             WITH_IDE=1
             shift
             ;;
+        --no-toolboxes)
+            NO_TOOLBOXES=1
+            shift
+            ;;
         --all-toolboxes)
             ALL_TOOLBOXES=1
+            NO_TOOLBOXES=0
             shift
             ;;
         --toolboxes)
@@ -124,9 +138,9 @@ is_official_toolbox() {
 }
 
 SELECTED_TOOLBOXES=""
-if [ "$ALL_TOOLBOXES" -eq 1 ]; then
-    SELECTED_TOOLBOXES="$OFFICIAL_TOOLBOXES"
-elif [ -n "$TOOLBOXES" ]; then
+if [ "$NO_TOOLBOXES" -eq 1 ]; then
+    SELECTED_TOOLBOXES=""
+elif [ -n "$TOOLBOXES" ] && [ "$ALL_TOOLBOXES" -eq 0 ]; then
     for raw_tb in $TOOLBOXES; do
         clean_tb="$(printf '%s' "$raw_tb" | tr '[:upper:]' '[:lower:]')"
         clean_tb="${clean_tb#numkit-}"
@@ -141,6 +155,8 @@ elif [ -n "$TOOLBOXES" ]; then
             *) SELECTED_TOOLBOXES="${SELECTED_TOOLBOXES:+$SELECTED_TOOLBOXES }$clean_tb" ;;
         esac
     done
+else
+    SELECTED_TOOLBOXES="$OFFICIAL_TOOLBOXES"
 fi
 
 mkdir -p "$PREFIX"
@@ -151,6 +167,7 @@ BIN_DIR="$PREFIX/bin"
 LIB_DIR="$PREFIX/lib"
 INC_DIR="$PREFIX/include"
 MOD_DIR="$PREFIX/modules"
+CACHE_DIR="$PREFIX/cache"
 TOOLCHAIN_DIR="$PREFIX/toolchain"
 mkdir -p "$SRC_DIR" "$BIN_DIR" "$LIB_DIR" "$INC_DIR" "$MOD_DIR" "$TOOLCHAIN_DIR"
 
@@ -172,9 +189,9 @@ resolve_toolchain_script() {
             return
         fi
     fi
-    cache_dir="$TOOLCHAIN_DIR/scripts/$OS_DIR"
-    mkdir -p "$cache_dir"
-    dest="$cache_dir/toolchain.sh"
+    tc_cache="$TOOLCHAIN_DIR/scripts/$OS_DIR"
+    mkdir -p "$tc_cache"
+    dest="$tc_cache/toolchain.sh"
     curl -fsSL "${INSTALL_BASE_URL%/}/$OS_DIR/toolchain.sh" -o "$dest"
     chmod +x "$dest"
     echo "$dest"
@@ -240,12 +257,15 @@ echo "    IDE:       $IDE_FLAG"
 echo "    Toolboxes: $TB_DISPLAY"
 echo "    Jobs:      $JOBS"
 
-# Remove obsolete legacy pre-bundle checkouts if present from older installations
-for legacy_dir in value sys ops numkit codegen; do
-    if [ -d "$SRC_DIR/$legacy_dir" ]; then
-        rm -rf "$SRC_DIR/$legacy_dir"
+# Clean obsolete pre-bundle checkouts in <prefix>/src/* (keep only src/bundle) and stale pkg build cache
+for entry in "$SRC_DIR"/*; do
+    [ -e "$entry" ] || continue
+    if [ "$(basename "$entry")" != "bundle" ]; then
+        echo "==> Removing legacy source directory '$entry'..."
+        rm -rf "$entry"
     fi
 done
+rm -rf "$CACHE_DIR"
 
 BUNDLE_SRC="$SRC_DIR/bundle"
 if [ -d "$BUNDLE_SRC/.git" ]; then
@@ -349,6 +369,20 @@ fi
 echo "==> Building NumKit bundle (Release, $JOBS jobs)..."
 "$CMAKE_BIN" --build "$BUNDLE_BUILD" --config Release --parallel "$JOBS"
 
+# Clean selected toolbox destinations and remove ABI-incompatible legacy plugins
+for tb in $SELECTED_TOOLBOXES; do
+    rm -rf "$MOD_DIR/$tb"
+done
+for mod_entry in "$MOD_DIR"/*; do
+    [ -d "$mod_entry" ] || continue
+    if [ -f "$mod_entry/manifest.json" ]; then
+        if ! grep -Eq '"abi_version"[[:space:]]*:[[:space:]]*3([^0-9]|$)' "$mod_entry/manifest.json" 2>/dev/null; then
+            echo "==> Removing ABI-incompatible legacy plugin '$(basename "$mod_entry")'..."
+            rm -rf "$mod_entry"
+        fi
+    fi
+done
+
 echo "==> Installing NumKit SDK & runtime into $PREFIX..."
 "$CMAKE_BIN" --install "$BUNDLE_BUILD" --prefix "$PREFIX" --config Release
 
@@ -372,6 +406,7 @@ fi
 if [ "$WITH_IDE" -eq 1 ]; then
     echo "    IDE:       $BIN_DIR/numkit_ide"
 fi
+echo "    Toolboxes: $TB_DISPLAY"
 echo "    SDK CMake: $LIB_DIR/cmake/numkitSdk/numkitSdkConfig.cmake"
 echo ""
 echo "    Add to your PATH:"
