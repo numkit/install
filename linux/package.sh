@@ -382,7 +382,9 @@ PRODUCED=""
 if [ "$MODE" = "all" ] || [ "$MODE" = "runtime" ] || [ "$MODE" = "appimage" ]; then
     APPDIR="$STAGE_PARENT/NumKit.AppDir"
     rm -rf "$APPDIR"
-    mkdir -p "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps"
+    mkdir -p "$APPDIR/usr/share/applications" \
+             "$APPDIR/usr/share/icons/hicolor/512x512/apps" \
+             "$APPDIR/usr/share/icons/hicolor/scalable/apps"
 
     echo "==> Staging AppDir ($APPDIR)..."
     "$CMAKE_BIN" --install "$ACTIVE_BUILD" --prefix "$APPDIR/usr" --component runtime --config Release >/dev/null
@@ -393,7 +395,8 @@ if [ "$MODE" = "all" ] || [ "$MODE" = "runtime" ] || [ "$MODE" = "appimage" ]; t
 
     APPRUN_SRC="$(resolve_asset AppRun)"
     DESKTOP_SRC="$(resolve_asset numkit.desktop)"
-    ICON_SRC="$(resolve_asset numkit.svg)"
+    ICON_PNG_SRC="$(resolve_asset numkit.png)"
+    ICON_SVG_SRC="$(resolve_asset numkit.svg)"
 
     cp "$APPRUN_SRC" "$APPDIR/AppRun"
     chmod +x "$APPDIR/AppRun"
@@ -402,9 +405,10 @@ if [ "$MODE" = "all" ] || [ "$MODE" = "runtime" ] || [ "$MODE" = "appimage" ]; t
         sed 's/^Terminal=false$/Terminal=true/' "$DESKTOP_SRC" > "$APPDIR/numkit.desktop"
     fi
     cp "$APPDIR/numkit.desktop" "$APPDIR/usr/share/applications/numkit.desktop"
-    cp "$ICON_SRC" "$APPDIR/numkit.svg"
-    cp "$ICON_SRC" "$APPDIR/usr/share/icons/hicolor/scalable/apps/numkit.svg"
-    ln -sf numkit.svg "$APPDIR/.DirIcon"
+    cp "$ICON_PNG_SRC" "$APPDIR/numkit.png"
+    cp "$ICON_PNG_SRC" "$APPDIR/usr/share/icons/hicolor/512x512/apps/numkit.png"
+    cp "$ICON_SVG_SRC" "$APPDIR/usr/share/icons/hicolor/scalable/apps/numkit.svg"
+    ln -sf numkit.png "$APPDIR/.DirIcon"
 
     APPIMAGETOOL="$(ensure_appimagetool)"
     APPIMAGE_OUT="$OUT_DIR/NumKit-${VER_LABEL}-linux-${PKG_ARCH}.AppImage"

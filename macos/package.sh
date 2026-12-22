@@ -189,6 +189,18 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+resolve_asset() {
+    asset_name="$1"
+    if [ -n "$REPO_ROOT" ] && [ -f "$REPO_ROOT/assets/$asset_name" ]; then
+        echo "$REPO_ROOT/assets/$asset_name"
+        return
+    fi
+    mkdir -p "$WORK_ROOT/assets"
+    dest="$WORK_ROOT/assets/$asset_name"
+    curl -fsSL "${INSTALL_BASE_URL%/}/assets/$asset_name" -o "$dest"
+    echo "$dest"
+}
+
 write_sha256() {
     file_path="$1"
     file_dir="$(dirname -- "$file_path")"
@@ -350,6 +362,9 @@ if [ "$MODE" = "all" ] || [ "$MODE" = "runtime" ] || [ "$MODE" = "app" ] || [ "$
         printf '%s' "$VER_LABEL" > "$APP_BUNDLE/Contents/Resources/usr/VERSION"
         "$APP_BUNDLE/Contents/Resources/usr/bin/numkit" --version >/dev/null
 
+        ICON_ICNS_SRC="$(resolve_asset numkit.icns)"
+        cp "$ICON_ICNS_SRC" "$APP_BUNDLE/Contents/Resources/numkit.icns"
+
         cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -369,6 +384,8 @@ if [ "$MODE" = "all" ] || [ "$MODE" = "runtime" ] || [ "$MODE" = "app" ] || [ "$
     <string>APPL</string>
     <key>CFBundleExecutable</key>
     <string>NumKit</string>
+    <key>CFBundleIconFile</key>
+    <string>numkit.icns</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

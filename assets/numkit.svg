@@ -1,16 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0f2942"/>
-      <stop offset="100%" stop-color="#091624"/>
+    <linearGradient id="nk-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6b6ef5"/>
+      <stop offset="50%" stop-color="#5e60ed"/>
+      <stop offset="100%" stop-color="#4842d3"/>
     </linearGradient>
-    <linearGradient id="wave" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#00d2ff"/>
-      <stop offset="100%" stop-color="#3a7bd5"/>
+    <linearGradient id="nk-rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#9ca3ff" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#3730a3" stop-opacity="0.45"/>
     </linearGradient>
   </defs>
-  <rect x="12" y="12" width="232" height="232" rx="44" fill="url(#bg)" stroke="#1e4976" stroke-width="4"/>
-  <path d="M44 172 C76 92, 108 92, 128 136 C148 180, 180 180, 212 84" fill="none" stroke="url(#wave)" stroke-width="14" stroke-linecap="round"/>
-  <path d="M56 76 L56 184 M56 76 L118 184 M118 76 L118 184" fill="none" stroke="#f0f6fc" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
-  <circle cx="212" cy="84" r="11" fill="#00e5ff"/>
+  <rect x="6" y="6" width="500" height="500" rx="122" fill="url(#nk-bg)" stroke="url(#nk-rim)" stroke-width="6"/>
+  <!-- Main white 'n' -->
+  <text x="180" y="348" text-anchor="middle" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-weight="700" font-size="424" fill="#ffffff">n</text>
+  <!-- Subscript lavender 'k' -->
+  <text x="378" y="408" text-anchor="middle" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-weight="700" font-size="260" fill="#c7d2fe">k</text>
 </svg>
