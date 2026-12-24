@@ -29,6 +29,7 @@ Usage: linux/package.sh [options]
 
 Builds a clean Release distribution of NumKit on Linux and produces:
   - NumKit-<ver>-linux-<arch>.AppImage         (single-file desktop IDE + multi-call CLI/codegen)
+  - numkit_<ver>_<amd64|arm64>.deb             (Debian/Ubuntu/WSL native package)
   - numkit-<ver>-linux-<arch>.tar.gz           (portable runtime archive without SDK bloat)
   - numkit-<ver>-linux-<arch>-sdk.tar.gz       (full C++/CMake SDK + runtime archive)
   - *.sha256                                   (SHA-256 checksum files)
@@ -40,7 +41,7 @@ Options:
   --prefix <dir>                         Toolchain cache prefix (default: $NUMKIT_PREFIX or ~/.numkit)
   --version <ref>                        Git tag, branch, or commit to package
   --head                                 Package latest 'main' branch instead of latest release tag
-  --mode <all|runtime|appimage|tarball|sdk>
+  --mode <all|runtime|appimage|deb|tarball|sdk>
                                          Artifact set to produce (default: all)
   --no-toolboxes                         Skip building official domain toolboxes
   --toolboxes <list>                     Build only a comma-separated subset of official toolboxes
@@ -82,9 +83,9 @@ while [ $# -gt 0 ]; do
 done
 
 case "$MODE" in
-    all|runtime|appimage|tarball|sdk) ;;
+    all|runtime|appimage|deb|tarball|sdk) ;;
     *)
-        echo "Error: Invalid --mode '$MODE' (expected all, runtime, appimage, tarball, or sdk)." >&2
+        echo "Error: Invalid --mode '$MODE' (expected all, runtime, appimage, deb, tarball, or sdk)." >&2
         exit 1
         ;;
 esac
@@ -99,10 +100,12 @@ case "$RAW_ARCH" in
     x86_64|amd64)
         PKG_ARCH="x86_64"
         APPIMAGE_ARCH="x86_64"
+        DEB_ARCH="amd64"
         ;;
     aarch64|arm64)
         PKG_ARCH="aarch64"
         APPIMAGE_ARCH="aarch64"
+        DEB_ARCH="arm64"
         ;;
     *)
         echo "Error: Unsupported Linux architecture '$RAW_ARCH'." >&2
@@ -453,6 +456,111 @@ EOF
     write_sha256 "$RT_TAR"
     PRODUCED="${PRODUCED:+$PRODUCED
 }$RT_TAR"
+fi
+
+if [ "$MODE" = "all" ] || [ "$MODE" = "runtime" ] || [ "$MODE" = "deb" ]; then
+    if ! command -v dpkg-deb >/dev/null 2>&1; then
+        if [ "$MODE" = "deb" ]; then
+            echo "Error: dpkg-deb is required for --mode deb." >&2
+            exit 1
+        fi
+        echo "==> [WARN] dpkg-deb not found; skipping .deb package." >&2
+    else
+        DEB_STAGE="$STAGE_PARENT/numkit_deb"
+        rm -rf "$DEB_STAGE"
+        mkdir -p "$DEB_STAGE/DEBIAN" \
+                 "$DEB_STAGE/opt/numkit" \
+                 "$DEB_STAGE/usr/bin" \
+                 "$DEB_STAGE/usr/share/applications" \
+                 "$DEB_STAGE/usr/share/icons/hicolor/512x512/apps" \
+                 "$DEB_STAGE/usr/share/icons/hicolor/scalable/apps"
+
+        echo "==> Staging Debian package ($DEB_STAGE)..."
+        "$CMAKE_BIN" --install "$ACTIVE_BUILD" --prefix "$DEB_STAGE/opt/numkit" --component runtime --config Release >/dev/null
+        printf '%s' "$VER_LABEL" > "$DEB_STAGE/opt/numkit/VERSION"
+        "$DEB_STAGE/opt/numkit/bin/numkit" --version >/dev/null
+
+        ln -sf /opt/numkit/bin/numkit "$DEB_STAGE/usr/bin/numkit"
+        if [ -x "$DEB_STAGE/opt/numkit/bin/numkit-codegen" ]; then
+            ln -sf /opt/numkit/bin/numkit-codegen "$DEB_STAGE/usr/bin/numkit-codegen"
+        fi
+        if [ -x "$DEB_STAGE/opt/numkit/bin/numkit_ide" ]; then
+            ln -sf /opt/numkit/bin/numkit_ide "$DEB_STAGE/usr/bin/numkit_ide"
+            ln -sf /opt/numkit/bin/numkit_ide "$DEB_STAGE/usr/bin/numkit-ide"
+        fi
+
+        DESKTOP_SRC="$(resolve_asset numkit.desktop)"
+        ICON_PNG_SRC="$(resolve_asset numkit.png)"
+        ICON_SVG_SRC="$(resolve_asset numkit.svg)"
+        if [ -x "$DEB_STAGE/opt/numkit/bin/numkit_ide" ]; then
+            cp "$DESKTOP_SRC" "$DEB_STAGE/usr/share/applications/numkit.desktop"
+        else
+            sed 's/^Exec=.*/Exec=numkit/; s/^TryExec=.*/TryExec=numkit/; s/^Terminal=false$/Terminal=true/' \
+                "$DESKTOP_SRC" > "$DEB_STAGE/usr/share/applications/numkit.desktop"
+        fi
+        cp "$ICON_PNG_SRC" "$DEB_STAGE/usr/share/icons/hicolor/512x512/apps/numkit.png"
+        cp "$ICON_SVG_SRC" "$DEB_STAGE/usr/share/icons/hicolor/scalable/apps/numkit.svg"
+        chmod 0644 "$DEB_STAGE/usr/share/applications/numkit.desktop" \
+                   "$DEB_STAGE/usr/share/icons/hicolor/512x512/apps/numkit.png" \
+                   "$DEB_STAGE/usr/share/icons/hicolor/scalable/apps/numkit.svg"
+
+        # Debian version policy: use '~' for prerelease suffixes so final 1.0.0 upgrades 1.0.0~preview.1 cleanly
+        DEB_VER="$(printf '%s' "$VER_LABEL" | sed 's/-/~/')"
+        INSTALLED_KB="$(du -sk "$DEB_STAGE/opt" "$DEB_STAGE/usr" | awk '{s+=$1} END {print s}')"
+
+        cat > "$DEB_STAGE/DEBIAN/control" <<EOF
+Package: numkit
+Version: ${DEB_VER}
+Section: science
+Priority: optional
+Architecture: ${DEB_ARCH}
+Installed-Size: ${INSTALLED_KB}
+Depends: libc6 (>= 2.35), libstdc++6 (>= 12), libgcc-s1
+Maintainer: NumKit Contributors <https://github.com/numkit/bundle>
+Homepage: https://github.com/numkit/bundle
+Description: High-performance C++20 scientific computing runtime and desktop IDE
+ NumKit provides a high-performance numerical computing CLI/REPL runtime,
+ an ahead-of-time C++20 transpiler (numkit-codegen), a native GPU-accelerated
+ desktop IDE with interactive 2D/3D plotting (numkit_ide), a package manager,
+ and eight official domain toolboxes.
+EOF
+
+        cat > "$DEB_STAGE/DEBIAN/postinst" <<'EOF'
+#!/bin/sh
+set -e
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications 2>/dev/null || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || true
+fi
+EOF
+        chmod 0755 "$DEB_STAGE/DEBIAN/postinst"
+
+        cat > "$DEB_STAGE/DEBIAN/postrm" <<'EOF'
+#!/bin/sh
+set -e
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications 2>/dev/null || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || true
+fi
+EOF
+        chmod 0755 "$DEB_STAGE/DEBIAN/postrm"
+
+        DEB_OUT="$OUT_DIR/numkit_${VER_LABEL}_${DEB_ARCH}.deb"
+        rm -f "$DEB_OUT"
+        echo "==> Building Debian package ($DEB_OUT)..."
+        if dpkg-deb --help 2>&1 | grep -q -- '--root-owner-group'; then
+            dpkg-deb --root-owner-group --build "$DEB_STAGE" "$DEB_OUT" >/dev/null
+        else
+            dpkg-deb --build "$DEB_STAGE" "$DEB_OUT" >/dev/null
+        fi
+        write_sha256 "$DEB_OUT"
+        PRODUCED="${PRODUCED:+$PRODUCED
+}$DEB_OUT"
+    fi
 fi
 
 if [ "$MODE" = "all" ] || [ "$MODE" = "sdk" ]; then
