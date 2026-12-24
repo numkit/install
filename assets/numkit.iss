@@ -29,9 +29,13 @@ AppPublisherURL=https://github.com/numkit/bundle
 AppSupportURL=https://github.com/numkit/bundle/issues
 AppUpdatesURL=https://github.com/numkit/bundle/releases
 VersionInfoVersion={#AppVersionNumeric}
+VersionInfoCompany=NumKit
+VersionInfoDescription=NumKit Installer
+VersionInfoCopyright=Copyright (c) NumKit Contributors (0BSD)
 VersionInfoProductName=NumKit
 VersionInfoProductVersion={#AppVersionNumeric}
 VersionInfoProductTextVersion={#AppVersion}
+AppCopyright=Copyright (c) NumKit Contributors (0BSD)
 DefaultDirName={autopf}\NumKit
 DefaultGroupName=NumKit
 AllowNoIcons=yes
@@ -46,8 +50,8 @@ UninstallDisplayIcon={app}\bin\numkit_ide.exe
 #ifdef LicenseFile
 LicenseFile={#LicenseFile}
 #endif
-Compression=lzma2/max
-SolidCompression=yes
+Compression=lzma2/fast
+SolidCompression=no
 WizardStyle=modern
 ChangesEnvironment=yes
 ChangesAssociations=yes
