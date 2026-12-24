@@ -6,7 +6,7 @@ param(
     [string]$Prefix = $(if ($env:NUMKIT_PREFIX) { $env:NUMKIT_PREFIX } else { "$HOME\.numkit" }),
     [string]$Version = "",
     [switch]$Head = $false,
-    [ValidateSet("all", "runtime", "sdk")]
+    [ValidateSet("all", "runtime", "installer", "sdk")]
     [string]$Mode = "all",
     [switch]$NoSimd = $false,
     [switch]$NoCodegen = $false,
@@ -269,6 +269,49 @@ param(
             }
         }
 
+        function Resolve-InstallAsset([string]$assetName) {
+            if ($PSScriptRoot) {
+                $localAsset = Join-Path $repoRoot "assets\$assetName"
+                if (Test-Path $localAsset) { return $localAsset }
+            }
+            $assetDir = Join-Path $workRoot "assets"
+            New-Item -ItemType Directory -Force -Path $assetDir | Out-Null
+            $dest = Join-Path $assetDir $assetName
+            $url  = "$baseUrl/assets/$assetName"
+            $curlExe = "$env:SystemRoot\System32\curl.exe"
+            $downloaded = $false
+            if (Test-Path $curlExe) {
+                & $curlExe -fsSL --retry 3 -o $dest $url | Out-Host
+                if ($LASTEXITCODE -eq 0 -and (Test-Path $dest)) { $downloaded = $true }
+            }
+            if (-not $downloaded) {
+                Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing | Out-Null
+            }
+            return $dest
+        }
+
+        function Find-InnoSetupCompiler {
+            $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            foreach ($cand in @(
+                "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+                "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+                "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+            )) {
+                if ($cand -and (Test-Path $cand)) { return $cand }
+            }
+            return ""
+        }
+
+        function Write-Sha256File([string]$filePath) {
+            $hash = (Get-FileHash -Path $filePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $leaf = Split-Path -Leaf $filePath
+            Set-Content -Path "$filePath.sha256" -Value "$hash  $leaf`n" -Encoding Ascii -NoNewline
+            $sizeMb = [Math]::Round(((Get-Item $filePath).Length / 1MB), 2)
+            Write-Host "==> Created $filePath ($sizeMb MB)" -ForegroundColor Green
+            Write-Host "    SHA256: $hash" -ForegroundColor DarkGray
+        }
+
         function New-ZipWithChecksum([string]$stageParent, [string]$folderName, [string]$zipPath) {
             if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
             $tarExe = "$env:SystemRoot\System32\tar.exe"
@@ -285,19 +328,14 @@ param(
                     $true
                 )
             }
-            $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-            $zipLeaf = Split-Path -Leaf $zipPath
-            Set-Content -Path "$zipPath.sha256" -Value "$hash  $zipLeaf`n" -Encoding Ascii -NoNewline
-            $sizeMb = [Math]::Round(((Get-Item $zipPath).Length / 1MB), 2)
-            Write-Host "==> Created $zipPath ($sizeMb MB)" -ForegroundColor Green
-            Write-Host "    SHA256: $hash" -ForegroundColor DarkGray
+            Write-Sha256File $zipPath
         }
 
         $stageParent = Join-Path $workRoot "stage"
         New-Item -ItemType Directory -Force -Path $stageParent | Out-Null
         $produced = @()
 
-        if ($Mode -eq "runtime" -or $Mode -eq "all") {
+        if ($Mode -eq "runtime" -or $Mode -eq "installer" -or $Mode -eq "all") {
             $rtName  = "numkit-$verLabel-windows-$archLabel"
             $rtStage = Join-Path $stageParent $rtName
             Write-Host "==> Staging portable runtime ($rtName)..." -ForegroundColor Cyan
@@ -309,9 +347,59 @@ param(
             $null = & (Join-Path $rtStage "bin\numkit.exe") --version
             if ($LASTEXITCODE -ne 0) { throw "Portable runtime smoke test failed" }
 
-            $rtZip = Join-Path $OutDir "$rtName.zip"
-            New-ZipWithChecksum $stageParent $rtName $rtZip
-            $produced += $rtZip
+            if ($Mode -eq "runtime" -or $Mode -eq "all") {
+                $rtZip = Join-Path $OutDir "$rtName.zip"
+                New-ZipWithChecksum $stageParent $rtName $rtZip
+                $produced += $rtZip
+            }
+
+            if ($Mode -eq "installer" -or $Mode -eq "all") {
+                $iscc = Find-InnoSetupCompiler
+                if (-not $iscc) {
+                    if ($Mode -eq "installer") {
+                        throw "Inno Setup 6 (ISCC.exe) not found. Install Inno Setup 6 or add ISCC.exe to PATH."
+                    }
+                    Write-Host "==> [WARN] Inno Setup 6 (ISCC.exe) not found; skipping Windows .exe installer." -ForegroundColor Yellow
+                } else {
+                    $issPath  = Resolve-InstallAsset "numkit.iss"
+                    $iconPath = Resolve-InstallAsset "numkit.ico"
+                    $verNumeric = "1.0.0.0"
+                    if ($verLabel -match "^(\d+)\.(\d+)(?:\.(\d+))?(?:\.(\d+))?") {
+                        $m1 = $Matches[1]
+                        $m2 = $Matches[2]
+                        $m3 = if ($Matches[3]) { $Matches[3] } else { "0" }
+                        $m4 = if ($Matches[4]) { $Matches[4] } else { "0" }
+                        $verNumeric = "$m1.$m2.$m3.$m4"
+                    }
+                    $setupBase = "NumKit-$verLabel-windows-$archLabel-setup"
+                    $setupExe  = Join-Path $OutDir "$setupBase.exe"
+                    if (Test-Path $setupExe) { Remove-Item -Force $setupExe }
+
+                    $isccArgs = @(
+                        "/Q",
+                        "/DAppVersion=$verLabel",
+                        "/DAppVersionNumeric=$verNumeric",
+                        "/DArchLabel=$archLabel",
+                        "/DStageDir=$rtStage",
+                        "/DOutDir=$OutDir",
+                        "/DOutputBaseFilename=$setupBase",
+                        "/DIconFile=$iconPath"
+                    )
+                    $stageLicense = Join-Path $rtStage "LICENSE"
+                    if (Test-Path $stageLicense) {
+                        $isccArgs += "/DLicenseFile=$stageLicense"
+                    }
+                    $isccArgs += $issPath
+
+                    Write-Host "==> Building Windows installer ($setupBase.exe)..." -ForegroundColor Cyan
+                    & $iscc @isccArgs | Out-Host
+                    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $setupExe)) {
+                        throw "Inno Setup compilation failed for '$setupBase.exe'."
+                    }
+                    Write-Sha256File $setupExe
+                    $produced += $setupExe
+                }
+            }
         }
 
         if ($Mode -eq "sdk" -or $Mode -eq "all") {
