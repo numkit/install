@@ -1,11 +1,16 @@
 #!/usr/bin/env sh
-# install.sh — Official POSIX source bootstrapper for NumKit (Linux & macOS)
+# install.sh - Official POSIX installer for NumKit (Linux & macOS: binary-first, with source fallback)
 set -eu
 
 PREFIX="${NUMKIT_PREFIX:-$HOME/.numkit}"
+BUNDLE_URL_ENV="${NUMKIT_BUNDLE_URL:-}"
 BUNDLE_URL="${NUMKIT_BUNDLE_URL:-https://github.com/numkit/bundle.git}"
+RELEASE_REPO="${NUMKIT_RELEASE_REPO:-numkit/bundle}"
 INSTALL_BASE_URL="${NUMKIT_INSTALL_BASE_URL:-https://raw.githubusercontent.com/numkit/install/main}"
 VERSION_REF=""
+PRERELEASE=0
+RUNTIME_ONLY=0
+FROM_SOURCE="${NUMKIT_FROM_SOURCE:-0}"
 FORCE_HEAD="${NUMKIT_HEAD:-0}"
 WITH_SIMD="ON"
 WITH_CODEGEN=1
@@ -24,23 +29,27 @@ print_help() {
     cat <<'EOF'
 Usage: install.sh [options]
 
-By default, installs the full NumKit suite: core runtime, CLI, AOT transpiler
-(numkit-codegen), desktop IDE (numkit_ide), C++/CMake SDK, and all 8 official
-domain toolboxes (signal, control, stats, wavelet, audio, comm, image, cas).
+By default, downloads and installs the latest prebuilt NumKit release from
+GitHub Releases (core runtime, CLI, AOT transpiler, desktop IDE, C++/CMake SDK,
+and all 8 official domain toolboxes), verified by SHA-256. Falls back to
+building from source if no prebuilt binary exists for your OS/architecture.
 
 Options:
   --prefix <dir>                     Installation prefix (default: $NUMKIT_PREFIX or ~/.numkit)
-  --version <ref>                    Git tag, branch, or commit to install
-  --head                             Install latest 'main' branch instead of latest release tag
-  --no-toolboxes                     Skip building official domain toolboxes
-  --toolboxes <list>                 Build only a comma-separated subset of official toolboxes
+  --version <ref>                    Specific release tag (e.g. v1.0.0-preview.1), branch, or commit
+  --prerelease                       Prefer the latest pre-release binary if newer than stable
+  --runtime-only                     Download slim runtime + IDE archive (without C++/CMake SDK)
+  --from-source                      Force building from source instead of downloading a prebuilt binary
+  --head                             Build latest 'main' branch from source
+  --no-toolboxes                     Skip building official domain toolboxes (implies --from-source)
+  --toolboxes <list>                 Build only a comma-separated subset of official toolboxes (implies --from-source)
                                      (signal,control,stats,wavelet,audio,comm,image,cas)
-  --no-ide                           Skip building NumKit desktop IDE (numkit_ide)
-  --no-codegen                       Skip building numkit-codegen AOT C++20 transpiler
-  --no-simd                          Disable Google Highway SIMD acceleration
-  --compiler <auto|system|zig|all>   Toolchain compiler mode (default: auto)
-  --use-zig                          Shorthand for '--compiler zig' (portable Zig C++ + Ninja)
-  --keep-build                       Retain intermediate CMake build directory after install
+  --no-ide                           Skip building NumKit desktop IDE (implies --from-source)
+  --no-codegen                       Skip building numkit-codegen AOT transpiler (implies --from-source)
+  --no-simd                          Disable Google Highway SIMD acceleration (implies --from-source)
+  --compiler <auto|system|zig|all>   Toolchain compiler mode (implies --from-source if not auto)
+  --use-zig                          Shorthand for '--compiler zig' (implies --from-source)
+  --keep-build                       Retain intermediate CMake build directory after source install
   -j, --jobs <N>                     Parallel build job count
   -h, --help                         Show this help message
 EOF
@@ -55,6 +64,18 @@ while [ $# -gt 0 ]; do
         --version)
             VERSION_REF="$2"
             shift 2
+            ;;
+        --prerelease)
+            PRERELEASE=1
+            shift
+            ;;
+        --runtime-only)
+            RUNTIME_ONLY=1
+            shift
+            ;;
+        --from-source)
+            FROM_SOURCE=1
+            shift
             ;;
         --head)
             FORCE_HEAD=1
@@ -169,17 +190,251 @@ INC_DIR="$PREFIX/include"
 MOD_DIR="$PREFIX/modules"
 CACHE_DIR="$PREFIX/cache"
 TOOLCHAIN_DIR="$PREFIX/toolchain"
-mkdir -p "$SRC_DIR" "$BIN_DIR" "$LIB_DIR" "$INC_DIR" "$MOD_DIR" "$TOOLCHAIN_DIR"
 
 OS="$(uname -s)"
 case "$OS" in
-    Linux)  OS_DIR="linux" ;;
-    Darwin) OS_DIR="macos" ;;
+    Linux)  OS_DIR="linux";  PLAT_OS="linux" ;;
+    Darwin) OS_DIR="macos";  PLAT_OS="macos" ;;
     *)
         echo "Error: unsupported POSIX operating system '$OS'." >&2
         exit 1
         ;;
 esac
+
+RAW_ARCH="$(uname -m)"
+case "$RAW_ARCH" in
+    x86_64|amd64)   PLAT_ARCH="x86_64" ;;
+    aarch64|arm64)
+        if [ "$PLAT_OS" = "macos" ]; then
+            PLAT_ARCH="arm64"
+        else
+            PLAT_ARCH="aarch64"
+        fi
+        ;;
+    *) PLAT_ARCH="$RAW_ARCH" ;;
+esac
+
+compute_sha256() {
+    target_file="$1"
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$target_file" | awk '{print tolower($1)}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$target_file" | awk '{print tolower($1)}'
+    elif command -v openssl >/dev/null 2>&1; then
+        openssl dgst -sha256 "$target_file" | awk '{print tolower($NF)}'
+    else
+        echo ""
+    fi
+}
+
+# Extracts matching browser_download_url from a GitHub Releases JSON payload without jq
+find_asset_url_in_json() {
+    json_payload="$1"
+    pattern_suffix="$2"
+    printf '%s\n' "$json_payload" \
+        | tr ',' '\n' \
+        | sed -n 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+        | grep -E "${pattern_suffix}\$" \
+        | head -n 1 || true
+}
+
+resolve_prebuilt_release() {
+    PREBUILT_URL=""
+    PREBUILT_SHA_URL=""
+    PREBUILT_TAG=""
+    PREBUILT_NAME=""
+
+    if ! command -v curl >/dev/null 2>&1; then
+        return 1
+    fi
+
+    if [ "$RUNTIME_ONLY" -eq 1 ]; then
+        pat_primary="/numkit-[^/]+-${PLAT_OS}-${PLAT_ARCH}\\.tar\\.gz"
+        pat_fallback="/numkit-[^/]+-${PLAT_OS}-${PLAT_ARCH}-sdk\\.tar\\.gz"
+    else
+        pat_primary="/numkit-[^/]+-${PLAT_OS}-${PLAT_ARCH}-sdk\\.tar\\.gz"
+        pat_fallback="/numkit-[^/]+-${PLAT_OS}-${PLAT_ARCH}\\.tar\\.gz"
+    fi
+
+    if [ -n "$VERSION_REF" ]; then
+        clean_v="${VERSION_REF#v}"
+        clean_v="${clean_v#V}"
+        cand_tag="v$clean_v"
+        if [ "$RUNTIME_ONLY" -eq 1 ]; then
+            cand_list="numkit-${clean_v}-${PLAT_OS}-${PLAT_ARCH}.tar.gz numkit-${clean_v}-${PLAT_OS}-${PLAT_ARCH}-sdk.tar.gz"
+        else
+            cand_list="numkit-${clean_v}-${PLAT_OS}-${PLAT_ARCH}-sdk.tar.gz numkit-${clean_v}-${PLAT_OS}-${PLAT_ARCH}.tar.gz"
+        fi
+        for cand_name in $cand_list; do
+            cand_url="https://github.com/${RELEASE_REPO}/releases/download/${cand_tag}/${cand_name}"
+            if curl -fsSIL --retry 2 -H "User-Agent: numkit-installer" "$cand_url" >/dev/null 2>&1; then
+                PREBUILT_URL="$cand_url"
+                PREBUILT_SHA_URL="${cand_url}.sha256"
+                PREBUILT_TAG="$cand_tag"
+                PREBUILT_NAME="$cand_name"
+                return 0
+            fi
+        done
+        return 1
+    fi
+
+    # 1. Try latest stable release (unless --prerelease was requested)
+    if [ "$PRERELEASE" -eq 0 ]; then
+        rel_json="$(curl -fsSL -H "User-Agent: numkit-installer" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${RELEASE_REPO}/releases/latest" 2>/dev/null || true)"
+        if [ -n "$rel_json" ]; then
+            found_url="$(find_asset_url_in_json "$rel_json" "$pat_primary")"
+            if [ -z "$found_url" ]; then
+                found_url="$(find_asset_url_in_json "$rel_json" "$pat_fallback")"
+            fi
+            if [ -n "$found_url" ]; then
+                PREBUILT_URL="$found_url"
+                PREBUILT_NAME="$(basename "$found_url")"
+                PREBUILT_TAG="$(printf '%s' "$found_url" | sed -n 's|.*/releases/download/\([^/]*\)/.*|\1|p')"
+                PREBUILT_SHA_URL="$(find_asset_url_in_json "$rel_json" "/${PREBUILT_NAME}\\.sha256")"
+                return 0
+            fi
+        fi
+    fi
+
+    # 2. Fall back to latest non-draft release (including pre-releases)
+    list_json="$(curl -fsSL -H "User-Agent: numkit-installer" -H "Accept: application/vnd.github+json" \
+        "https://api.github.com/repos/${RELEASE_REPO}/releases?per_page=10" 2>/dev/null || true)"
+    if [ -n "$list_json" ]; then
+        found_url="$(find_asset_url_in_json "$list_json" "$pat_primary")"
+        if [ -z "$found_url" ]; then
+            found_url="$(find_asset_url_in_json "$list_json" "$pat_fallback")"
+        fi
+        if [ -n "$found_url" ]; then
+            PREBUILT_URL="$found_url"
+            PREBUILT_NAME="$(basename "$found_url")"
+            PREBUILT_TAG="$(printf '%s' "$found_url" | sed -n 's|.*/releases/download/\([^/]*\)/.*|\1|p')"
+            PREBUILT_SHA_URL="$(find_asset_url_in_json "$list_json" "/${PREBUILT_NAME}\\.sha256")"
+            return 0
+        fi
+    fi
+
+    return 1
+}
+
+install_prebuilt_release() {
+    echo "==> NumKit Binary Installer"
+    echo "    Release:   $PREBUILT_TAG"
+    echo "    Package:   $PREBUILT_NAME"
+    echo "    Prefix:    $PREFIX"
+
+    work_dir="$(mktemp -d "${TMPDIR:-/tmp}/numkit_install.XXXXXX")"
+    trap 'rm -rf "$work_dir"' EXIT INT TERM
+
+    archive_path="$work_dir/$PREBUILT_NAME"
+    echo "==> Downloading $PREBUILT_NAME..."
+    curl -fsSL --retry 3 -H "User-Agent: numkit-installer" "$PREBUILT_URL" -o "$archive_path"
+
+    if [ -n "$PREBUILT_SHA_URL" ]; then
+        sha_path="$work_dir/${PREBUILT_NAME}.sha256"
+        echo "==> Verifying SHA-256 checksum..."
+        if curl -fsSL --retry 3 -H "User-Agent: numkit-installer" "$PREBUILT_SHA_URL" -o "$sha_path" 2>/dev/null; then
+            expected_sha="$(awk '{print tolower($1)}' "$sha_path" | head -n 1)"
+            actual_sha="$(compute_sha256 "$archive_path")"
+            if [ -n "$expected_sha" ] && [ -n "$actual_sha" ]; then
+                if [ "$actual_sha" != "$expected_sha" ]; then
+                    echo "Error: SHA-256 mismatch for '$PREBUILT_NAME' (expected $expected_sha, got $actual_sha)." >&2
+                    exit 1
+                fi
+                echo "    SHA-256 OK ($actual_sha)"
+            fi
+        fi
+    fi
+
+    extract_dir="$work_dir/extract"
+    mkdir -p "$extract_dir"
+    echo "==> Extracting archive..."
+    tar -xzf "$archive_path" -C "$extract_dir"
+
+    stage_root=""
+    if [ -x "$extract_dir/bin/numkit" ]; then
+        stage_root="$extract_dir"
+    else
+        for cand in "$extract_dir"/*; do
+            if [ -d "$cand" ] && [ -x "$cand/bin/numkit" ]; then
+                stage_root="$cand"
+                break
+            fi
+        done
+    fi
+    if [ -z "$stage_root" ]; then
+        echo "Error: Downloaded archive '$PREBUILT_NAME' does not contain bin/numkit." >&2
+        exit 1
+    fi
+
+    for sub in bin lib include modules; do
+        if [ -d "$stage_root/$sub" ]; then
+            rm -rf "$PREFIX/$sub"
+            mv "$stage_root/$sub" "$PREFIX/$sub"
+        fi
+    done
+    for top_f in VERSION LICENSE numkit numkit-ide; do
+        if [ -f "$stage_root/$top_f" ]; then
+            cp "$stage_root/$top_f" "$PREFIX/$top_f"
+        fi
+    done
+    printf '%s' "$PREBUILT_TAG" > "$PREFIX/VERSION"
+
+    rm -rf "$work_dir"
+    trap - EXIT INT TERM
+
+    if [ ! -x "$BIN_DIR/numkit" ]; then
+        echo "Error: Installation verification failed ('$BIN_DIR/numkit' missing)." >&2
+        exit 1
+    fi
+    VER_OUT="$("$BIN_DIR/numkit" --version | head -n 1)"
+
+    tb_list=""
+    if [ -d "$MOD_DIR" ]; then
+        for d in "$MOD_DIR"/*; do
+            [ -d "$d" ] || continue
+            tb_list="${tb_list:+$tb_list }$(basename "$d")"
+        done
+    fi
+    [ -n "$tb_list" ] || tb_list="(none)"
+
+    echo ""
+    echo "==> NumKit installed successfully ($VER_OUT, $PREBUILT_TAG)"
+    echo "    CLI:       $BIN_DIR/numkit"
+    if [ -x "$BIN_DIR/numkit-codegen" ]; then
+        echo "    Codegen:   $BIN_DIR/numkit-codegen"
+    fi
+    if [ -x "$BIN_DIR/numkit_ide" ]; then
+        echo "    IDE:       $BIN_DIR/numkit_ide"
+    fi
+    echo "    Toolboxes: $tb_list"
+    if [ -f "$LIB_DIR/cmake/numkitSdk/numkitSdkConfig.cmake" ]; then
+        echo "    SDK CMake: $LIB_DIR/cmake/numkitSdk/numkitSdkConfig.cmake"
+    fi
+    echo ""
+    echo "    Add to your PATH:"
+    echo "      export PATH=\"$BIN_DIR:\$PATH\""
+}
+
+WANTS_SOURCE=0
+if [ "$FROM_SOURCE" -eq 1 ] || [ "$FORCE_HEAD" -eq 1 ] \
+    || [ "$WITH_SIMD" = "OFF" ] || [ "$WITH_CODEGEN" -eq 0 ] || [ "$WITH_IDE" -eq 0 ] \
+    || [ "$NO_TOOLBOXES" -eq 1 ] || [ -n "$TOOLBOXES" ] \
+    || [ "$USE_ZIG" -eq 1 ] || [ "$COMPILER_MODE" != "auto" ] \
+    || [ "$KEEP_BUILD" -eq 1 ] || [ -n "$BUNDLE_URL_ENV" ]; then
+    WANTS_SOURCE=1
+fi
+
+if [ "$WANTS_SOURCE" -eq 0 ]; then
+    if resolve_prebuilt_release; then
+        install_prebuilt_release
+        exit 0
+    fi
+    echo "==> No matching prebuilt release found for ${PLAT_OS}-${PLAT_ARCH}; falling back to building from source..."
+fi
+
+# --- Source build fallback / explicit --from-source path ---
+mkdir -p "$SRC_DIR" "$BIN_DIR" "$LIB_DIR" "$INC_DIR" "$MOD_DIR" "$TOOLCHAIN_DIR"
 
 resolve_toolchain_script() {
     if [ -f "$0" ]; then
@@ -395,7 +650,7 @@ if [ ! -x "$BIN_DIR/numkit" ]; then
     echo "Error: Installation verification failed ('$BIN_DIR/numkit' missing)." >&2
     exit 1
 fi
-VER_OUT="$("$BIN_DIR/numkit" --version)"
+VER_OUT="$("$BIN_DIR/numkit" --version | head -n 1)"
 
 echo ""
 echo "==> NumKit installed successfully ($VER_OUT)"

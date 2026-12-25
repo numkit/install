@@ -3,8 +3,8 @@
 Official cross-platform source bootstrapper and C++20 build-toolchain provisioner for the **NumKit** scientific computing runtime (`numkit/bundle`), its **AOT C++20 transpiler (`numkit/codegen`)**, desktop **IDE (`numkit/ide`)**, and all 8 official domain toolboxes.
 
 `numkit/install` provides:
-1. **One-command Full NumKit Suite & SDK installation** (`install.sh`, `install.ps1`, `install.cmd`) — by default builds and installs the complete environment (**core runtime + `numkit` CLI + `numkit-codegen` + `numkit_ide` + all 8 official toolboxes + C++/CMake `numkitSdk`**) in a single CMake superbuild pass.
-2. **Portable Release Packagers** (`package.cmd`, `package.ps1`, `package.sh`) — produces self-contained **Windows `.zip`** archives, single-file **Linux `.AppImage`** bundles + `.tar.gz`, **macOS `NumKit.app`** archives, optional **`-sdk` archives**, and `.sha256` checksums.
+1. **One-command Full NumKit Suite & SDK installation** (`install.sh`, `install.ps1`, `install.cmd`) — **binary-first by default**: downloads and verifies (SHA-256) the latest prebuilt GitHub Release (**core runtime + `numkit` CLI + `numkit-codegen` + `numkit_ide` + all 8 official toolboxes + C++/CMake `numkitSdk`**) in seconds, with automatic fallback (or explicit `--from-source` / `-FromSource`) to a single-pass CMake source build.
+2. **Portable Release Packagers** (`package.cmd`, `package.ps1`, `package.sh`) — produces Windows **Inno Setup `.exe`**, portable **`.zip`**, Linux **`.AppImage`**, **`.deb`**, `.tar.gz`, macOS **`NumKit.app`**, optional **`-sdk` archives**, and `.sha256` checksums.
 3. **Standalone OS-specific C++20 Toolchain installers** (`windows/`, `linux/`, `macos/`) — modular scripts to diagnose or install **Visual Studio 2022 Build Tools (MSVC)**, **GCC / Clang**, **Xcode CLT**, **Zig C++**, **CMake**, **Ninja**, and **Git** individually or all at once.
 
 ## SAST Tools
@@ -154,8 +154,11 @@ package.cmd -Mode runtime -SourceDir ..\bundle
 | POSIX (`install.sh`) | Windows (`install.cmd` / `install.ps1`) | Description |
 |---|---|---|
 | `--prefix <dir>` | `-Prefix <dir>` | Target installation prefix (default: `$NUMKIT_PREFIX` or `~/.numkit`) |
-| `--version <ref>` | `-Version <ref>` | Specific release tag, branch, or commit to install |
-| `--head` | `-Head` | Install latest `main` branch instead of latest SemVer release tag |
+| `--version <ref>` | `-Version <ref>` | Specific release tag (e.g. `v1.0.0-preview.1`), branch, or commit to install |
+| `--prerelease` | `-Prerelease` | Prefer the latest pre-release binary if newer than stable |
+| `--runtime-only` | `-RuntimeOnly` | Download slim runtime + IDE archive (skip C++/CMake SDK) |
+| `--from-source` | `-FromSource` | Force compiling from source instead of downloading a prebuilt binary |
+| `--head` | `-Head` | Build latest `main` branch from source instead of latest release |
 | `--no-toolboxes` | `-NoToolboxes` | Skip building the 8 official domain toolboxes (all 8 enabled by default) |
 | `--toolboxes <list>` | `-Toolboxes <list>` | Build only a comma-separated subset of official toolboxes (`signal,cas,...`) |
 | `--no-ide` | `-NoIde` | Skip building the desktop IDE `numkit_ide` (enabled by default) |
