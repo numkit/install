@@ -120,17 +120,19 @@ curl -fsSL https://raw.githubusercontent.com/numkit/install/main/macos/toolchain
 `package.cmd`, `package.ps1`, and `package.sh` build NumKit in `Release` mode once and stage clean, zero-bloat redistributable artifacts into `./dist/` using CMake install components (`COMPONENT runtime` vs `COMPONENT sdk`):
 
 - **Windows (`package.cmd` / `package.ps1`):**
+  - `numkit-<ver>-windows-<x64|arm64>-setup.exe` — Inno Setup Windows installer (Start Menu / Desktop shortcuts, PATH integration, no console window for IDE).
   - `numkit-<ver>-windows-<x64|arm64>.zip` — portable folder with `NumKit IDE.cmd`, `NumKit CLI.cmd`, `bin/` (`numkit.exe`, `numkit-codegen.exe`, `numkit_ide.exe`, `numkit_c.dll`, `numkit_value_c.dll`, MSVC runtime DLLs), and all 8 `modules/<tb>/` plugins (no static `.lib` or `include/` bloat).
   - `numkit-<ver>-windows-<x64|arm64>-sdk.zip` — full C++/CMake SDK + runtime archive.
 - **Linux (`./package.sh` / `./linux/package.sh`):**
-  - `NumKit-<ver>-linux-<x86_64|aarch64>.AppImage` — single-file self-contained executable with relative `$ORIGIN` RPATHs and a multi-call `AppRun`:
-    - `./NumKit-*.AppImage` launches `numkit_ide` on desktop sessions (or CLI REPL on headless terminals).
-    - `./NumKit-*.AppImage --cli ...` (or invoking via a `ln -s NumKit-*.AppImage numkit` symlink) runs the `numkit` CLI directly.
-    - `./NumKit-*.AppImage --codegen ...` (or symlink `numkit-codegen`) runs the AOT C++20 transpiler.
+  - `numkit-<ver>-linux-<x86_64|aarch64>.AppImage` — single-file self-contained executable with relative `$ORIGIN` RPATHs and a multi-call `AppRun`:
+    - `./numkit-*.AppImage` launches `numkit_ide` on desktop sessions (or CLI REPL on headless terminals).
+    - `./numkit-*.AppImage --cli ...` (or invoking via a `ln -s numkit-*.AppImage numkit` symlink) runs the `numkit` CLI directly.
+    - `./numkit-*.AppImage --codegen ...` (or symlink `numkit-codegen`) runs the AOT C++20 transpiler.
+  - `numkit_<ver>_<amd64|arm64>.deb` — Debian / Ubuntu / WSL package.
   - `numkit-<ver>-linux-<x86_64|aarch64>.tar.gz` — portable runtime tarball.
   - `numkit-<ver>-linux-<x86_64|aarch64>-sdk.tar.gz` — full C++/CMake SDK + runtime tarball.
 - **macOS (`./package.sh` / `./macos/package.sh`):**
-  - `NumKit-<ver>-macos-<arm64|x86_64>.tar.gz` — relocatable `NumKit.app` bundle (`@loader_path` RPATHs) ready to drag to `/Applications`.
+  - `numkit-<ver>-macos-<arm64|x86_64>.tar.gz` — relocatable `NumKit.app` bundle (`@loader_path` RPATHs) ready to drag to `/Applications`.
   - `numkit-<ver>-macos-<arm64|x86_64>-sdk.tar.gz` — full C++/CMake SDK + runtime tarball.
 
 ```bat

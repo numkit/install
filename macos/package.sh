@@ -28,7 +28,7 @@ print_help() {
 Usage: macos/package.sh [options]
 
 Builds a clean Release distribution of NumKit on macOS and produces:
-  - NumKit-<ver>-macos-<arch>.tar.gz           (relocatable NumKit.app bundle + CLI/toolboxes)
+  - numkit-<ver>-macos-<arch>.tar.gz           (relocatable NumKit.app bundle + CLI/toolboxes)
   - numkit-<ver>-macos-<arch>-sdk.tar.gz       (full C++/CMake SDK + runtime archive)
   - *.sha256                                   (SHA-256 checksum files)
 
@@ -411,7 +411,7 @@ exec "$USR_DIR/bin/numkit" "$@"
 EOF
         chmod +x "$APP_BUNDLE/Contents/MacOS/NumKit"
 
-        APP_TAR="$OUT_DIR/NumKit-${VER_LABEL}-macos-${PKG_ARCH}.tar.gz"
+        APP_TAR="$OUT_DIR/numkit-${VER_LABEL}-macos-${PKG_ARCH}.tar.gz"
         rm -f "$APP_TAR"
         tar -czf "$APP_TAR" -C "$APP_STAGE" "NumKit.app"
         write_sha256 "$APP_TAR"

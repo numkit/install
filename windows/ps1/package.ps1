@@ -371,7 +371,7 @@ param(
                         $m4 = if ($Matches[4]) { $Matches[4] } else { "0" }
                         $verNumeric = "$m1.$m2.$m3.$m4"
                     }
-                    $setupBase = "NumKit-$verLabel-windows-$archLabel-setup"
+                    $setupBase = "numkit-$verLabel-windows-$archLabel-setup"
                     $setupExe  = Join-Path $OutDir "$setupBase.exe"
                     if (Test-Path $setupExe) { Remove-Item -Force $setupExe }
 

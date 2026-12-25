@@ -28,7 +28,7 @@ print_help() {
 Usage: linux/package.sh [options]
 
 Builds a clean Release distribution of NumKit on Linux and produces:
-  - NumKit-<ver>-linux-<arch>.AppImage         (single-file desktop IDE + multi-call CLI/codegen)
+  - numkit-<ver>-linux-<arch>.AppImage         (single-file desktop IDE + multi-call CLI/codegen)
   - numkit_<ver>_<amd64|arm64>.deb             (Debian/Ubuntu/WSL native package)
   - numkit-<ver>-linux-<arch>.tar.gz           (portable runtime archive without SDK bloat)
   - numkit-<ver>-linux-<arch>-sdk.tar.gz       (full C++/CMake SDK + runtime archive)
@@ -414,7 +414,7 @@ if [ "$MODE" = "all" ] || [ "$MODE" = "runtime" ] || [ "$MODE" = "appimage" ]; t
     ln -sf numkit.png "$APPDIR/.DirIcon"
 
     APPIMAGETOOL="$(ensure_appimagetool)"
-    APPIMAGE_OUT="$OUT_DIR/NumKit-${VER_LABEL}-linux-${PKG_ARCH}.AppImage"
+    APPIMAGE_OUT="$OUT_DIR/numkit-${VER_LABEL}-linux-${PKG_ARCH}.AppImage"
     rm -f "$APPIMAGE_OUT"
 
     echo "==> Building AppImage ($APPIMAGE_OUT)..."

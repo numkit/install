@@ -16,7 +16,7 @@
   #error "OutDir must be defined via /DOutDir=..."
 #endif
 #ifndef OutputBaseFilename
-  #define OutputBaseFilename "NumKit-" + AppVersion + "-windows-" + ArchLabel + "-setup"
+  #define OutputBaseFilename "numkit-" + AppVersion + "-windows-" + ArchLabel + "-setup"
 #endif
 
 [Setup]

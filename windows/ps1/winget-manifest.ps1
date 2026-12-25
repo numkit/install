@@ -24,7 +24,7 @@ param(
     }
     $OutRoot = [System.IO.Path]::GetFullPath($OutRoot)
 
-    $installerName = "NumKit-$cleanVer-windows-x64-setup.exe"
+    $installerName = "numkit-$cleanVer-windows-x64-setup.exe"
     $installerUrl  = "https://github.com/$Repo/releases/download/$tagName/$installerName"
     $shaUrl        = "$installerUrl.sha256"
     $releaseUrl    = "https://github.com/$Repo/releases/tag/$tagName"
