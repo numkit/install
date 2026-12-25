@@ -3,7 +3,7 @@
 Official cross-platform source bootstrapper and C++20 build-toolchain provisioner for the **NumKit** scientific computing runtime (`numkit/bundle`), its **AOT C++20 transpiler (`numkit/codegen`)**, desktop **IDE (`numkit/ide`)**, and all 8 official domain toolboxes.
 
 `numkit/install` provides:
-1. **One-command Full NumKit Suite & SDK installation** (`install.sh`, `install.ps1`, `install.cmd`) — **binary-first by default**: downloads and verifies (SHA-256) the latest prebuilt GitHub Release (**core runtime + `numkit` CLI + `numkit-codegen` + `numkit_ide` + all 8 official toolboxes + C++/CMake `numkitSdk`**) in seconds, with automatic fallback (or explicit `--from-source` / `-FromSource`) to a single-pass CMake source build.
+1. **One-command Full NumKit Suite & SDK installation** (`install.sh`, `install.ps1`, `install.cmd`) — **binary-first by default**: downloads and verifies (SHA-256) the latest prebuilt GitHub Release (**core runtime + `numkit` CLI + `numkit_codegen` + `numkit_ide` + all 8 official toolboxes + C++/CMake `numkitSdk`**) in seconds, with automatic fallback (or explicit `--from-source` / `-FromSource`) to a single-pass CMake source build.
 2. **Portable Release Packagers** (`package.cmd`, `package.ps1`, `package.sh`) — produces Windows **Inno Setup `.exe`**, portable **`.zip`**, Linux **`.AppImage`**, **`.deb`**, `.tar.gz`, macOS **`NumKit.app`**, optional **`-sdk` archives**, and `.sha256` checksums.
 3. **Standalone OS-specific C++20 Toolchain installers** (`windows/`, `linux/`, `macos/`) — modular scripts to diagnose or install **Visual Studio 2022 Build Tools (MSVC)**, **GCC / Clang**, **Xcode CLT**, **Zig C++**, **CMake**, **Ninja**, and **Git** individually or all at once.
 
@@ -121,13 +121,13 @@ curl -fsSL https://raw.githubusercontent.com/numkit/install/main/macos/toolchain
 
 - **Windows (`package.cmd` / `package.ps1`):**
   - `numkit-<ver>-windows-<x64|arm64>-setup.exe` — Inno Setup Windows installer (Start Menu / Desktop shortcuts, PATH integration, no console window for IDE).
-  - `numkit-<ver>-windows-<x64|arm64>.zip` — portable folder with `NumKit IDE.cmd`, `NumKit CLI.cmd`, `bin/` (`numkit.exe`, `numkit-codegen.exe`, `numkit_ide.exe`, `numkit_c.dll`, `numkit_value_c.dll`, MSVC runtime DLLs), and all 8 `modules/<tb>/` plugins (no static `.lib` or `include/` bloat).
+  - `numkit-<ver>-windows-<x64|arm64>.zip` — portable folder with `NumKit IDE.cmd`, `NumKit CLI.cmd`, `bin/` (`numkit.exe`, `numkit_codegen.exe`, `numkit_ide.exe`, `numkit_c.dll`, `numkit_value_c.dll`, MSVC runtime DLLs), and all 8 `modules/<tb>/` plugins (no static `.lib` or `include/` bloat).
   - `numkit-<ver>-windows-<x64|arm64>-sdk.zip` — full C++/CMake SDK + runtime archive.
 - **Linux (`./package.sh` / `./linux/package.sh`):**
   - `numkit-<ver>-linux-<x86_64|aarch64>.AppImage` — single-file self-contained executable with relative `$ORIGIN` RPATHs and a multi-call `AppRun`:
     - `./numkit-*.AppImage` launches `numkit_ide` on desktop sessions (or CLI REPL on headless terminals).
     - `./numkit-*.AppImage --cli ...` (or invoking via a `ln -s numkit-*.AppImage numkit` symlink) runs the `numkit` CLI directly.
-    - `./numkit-*.AppImage --codegen ...` (or symlink `numkit-codegen`) runs the AOT C++20 transpiler.
+    - `./numkit-*.AppImage --codegen ...` (or symlink `numkit_codegen`) runs the AOT C++20 transpiler.
   - `numkit_<ver>_<amd64|arm64>.deb` — Debian / Ubuntu / WSL package.
   - `numkit-<ver>-linux-<x86_64|aarch64>.tar.gz` — portable runtime tarball.
   - `numkit-<ver>-linux-<x86_64|aarch64>-sdk.tar.gz` — full C++/CMake SDK + runtime tarball.
@@ -164,7 +164,7 @@ package.cmd -Mode runtime -SourceDir ..\bundle
 | `--no-toolboxes` | `-NoToolboxes` | Skip building the 8 official domain toolboxes (all 8 enabled by default) |
 | `--toolboxes <list>` | `-Toolboxes <list>` | Build only a comma-separated subset of official toolboxes (`signal,cas,...`) |
 | `--no-ide` | `-NoIde` | Skip building the desktop IDE `numkit_ide` (enabled by default) |
-| `--no-codegen` | `-NoCodegen` | Skip building `numkit-codegen` AOT C++20 transpiler (enabled by default) |
+| `--no-codegen` | `-NoCodegen` | Skip building `numkit_codegen` AOT C++20 transpiler (enabled by default) |
 | `--no-simd` | `-NoSimd` | Disable Google Highway SIMD acceleration |
 | `--compiler <mode>` | `-Compiler <mode>` | `auto` (default), `msvc`/`system`, `zig`, or `all` |
 | `--use-zig` | `-UseZig` | Shorthand for `--compiler zig` / `-Compiler zig` |
@@ -173,7 +173,7 @@ package.cmd -Mode runtime -SourceDir ..\bundle
 
 ## Installed SDK & Runtime Layout (`~/.numkit/`)
 
-- `~/.numkit/bin/` — `numkit` CLI/REPL, `numkit-codegen` AOT transpiler, `numkit_ide` desktop IDE (`numkit_figure`, `numkit_inspector`), and shared C-ABI runtimes (`numkit_c`, `numkit_value_c`)
+- `~/.numkit/bin/` — `numkit` CLI/REPL, `numkit_codegen` AOT transpiler, `numkit_ide` desktop IDE (`numkit_figure`, `numkit_inspector`), and shared C-ABI runtimes (`numkit_c`, `numkit_value_c`)
 - `~/.numkit/lib/` — precompiled static archives (`numkit`, `numkit_engine`, `numkit_value`, `numkit_sys`, L1 domain modules, `keelcpp`, `stemcpp`, `hwy`) and versioned CMake SDK configs (`~/.numkit/lib/cmake/numkitSdk/numkitSdkConfig.cmake`)
 - `~/.numkit/include/` — C and C++20 SDK headers (`<numkit/...>`, `<keel/...>`, `<stem/...>`, `numkit_codegen_rt.h`) for standalone plugins, embedded applications, and `numkit build` AOT compilation
 - `~/.numkit/modules/` — installed shared toolbox plugins (`.dll` / `.so` / `.dylib`) with ABI- and version-stamped `manifest.json` descriptors
@@ -193,7 +193,7 @@ NumKit is organized as a layered C++20 multi-repository ecosystem orchestrated b
 | [`numkit/engine`](https://github.com/numkit/engine) | Core Engine (L2) | Lexer, parser, AST, bytecode compiler & VM, OOP/MException runtime, reactive sessions, and `PluginLoader` |
 | [`numkit/pkg`](https://github.com/numkit/pkg) | Package Manager (L2) | Source package manager (`numkit pkg`) using the installed `numkitSdk` CMake package |
 | [`numkit/graphics`](https://github.com/numkit/graphics) & [`numkit/ide_worker`](https://github.com/numkit/ide_worker) | Graphics & IPC (L2) | Handle Graphics scene/renderer and NKIP out-of-process worker protocol |
-| [`numkit/codegen`](https://github.com/numkit/codegen) | Transpiler (L2/L3) | Ahead-of-time (AOT) C++20 transpiler (`numkit-codegen` / `numkit build`), static type inference, and runtime bridge |
+| [`numkit/codegen`](https://github.com/numkit/codegen) | Transpiler (L2/L3) | Ahead-of-time (AOT) C++20 transpiler (`numkit_codegen` / `numkit build`), static type inference, and runtime bridge |
 | [`numkit/ide`](https://github.com/numkit/ide) | Desktop IDE (L3) | Native desktop IDE (`numkit_ide`, installed by default; disable via `--no-ide` / `-NoIde`) |
 | [`numkit/signal`](https://github.com/numkit/signal) | Toolbox Plugin | Signal Processing Toolbox (`numkit_signal`) |
 | [`numkit/control`](https://github.com/numkit/control) | Toolbox Plugin | Control System Toolbox (`numkit_control`) |

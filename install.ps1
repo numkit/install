@@ -288,7 +288,9 @@ param(
             Write-Host ""
             Write-Host "==> NumKit installed successfully ($verOut, $($rel.Tag))" -ForegroundColor Green
             Write-Host "    CLI:       $installedExe" -ForegroundColor Green
-            if (Test-Path (Join-Path $binDir "numkit-codegen.exe")) {
+            if (Test-Path (Join-Path $binDir "numkit_codegen.exe")) {
+                Write-Host "    Codegen:   $(Join-Path $binDir 'numkit_codegen.exe')" -ForegroundColor Green
+            } elseif (Test-Path (Join-Path $binDir "numkit-codegen.exe")) {
                 Write-Host "    Codegen:   $(Join-Path $binDir 'numkit-codegen.exe')" -ForegroundColor Green
             }
             if (Test-Path (Join-Path $binDir "numkit_ide.exe")) {
@@ -579,7 +581,7 @@ param(
     Write-Host "==> NumKit installed successfully ($verOut)" -ForegroundColor Green
     Write-Host "    CLI:       $installedExe" -ForegroundColor Green
     if (-not $NoCodegen) {
-        Write-Host "    Codegen:   $(Join-Path $binDir 'numkit-codegen.exe')" -ForegroundColor Green
+        Write-Host "    Codegen:   $(Join-Path $binDir 'numkit_codegen.exe')" -ForegroundColor Green
     }
     if ($buildIde) {
         Write-Host "    IDE:       $(Join-Path $binDir 'numkit_ide.exe')" -ForegroundColor Green

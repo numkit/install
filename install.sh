@@ -45,7 +45,7 @@ Options:
   --toolboxes <list>                 Build only a comma-separated subset of official toolboxes (implies --from-source)
                                      (signal,control,stats,wavelet,audio,comm,image,cas)
   --no-ide                           Skip building NumKit desktop IDE (implies --from-source)
-  --no-codegen                       Skip building numkit-codegen AOT transpiler (implies --from-source)
+  --no-codegen                       Skip building numkit_codegen AOT transpiler (implies --from-source)
   --no-simd                          Disable Google Highway SIMD acceleration (implies --from-source)
   --compiler <auto|system|zig|all>   Toolchain compiler mode (implies --from-source if not auto)
   --use-zig                          Shorthand for '--compiler zig' (implies --from-source)
@@ -401,7 +401,9 @@ install_prebuilt_release() {
     echo ""
     echo "==> NumKit installed successfully ($VER_OUT, $PREBUILT_TAG)"
     echo "    CLI:       $BIN_DIR/numkit"
-    if [ -x "$BIN_DIR/numkit-codegen" ]; then
+    if [ -x "$BIN_DIR/numkit_codegen" ]; then
+        echo "    Codegen:   $BIN_DIR/numkit_codegen"
+    elif [ -x "$BIN_DIR/numkit-codegen" ]; then
         echo "    Codegen:   $BIN_DIR/numkit-codegen"
     fi
     if [ -x "$BIN_DIR/numkit_ide" ]; then
@@ -656,7 +658,7 @@ echo ""
 echo "==> NumKit installed successfully ($VER_OUT)"
 echo "    CLI:       $BIN_DIR/numkit"
 if [ "$WITH_CODEGEN" -eq 1 ]; then
-    echo "    Codegen:   $BIN_DIR/numkit-codegen"
+    echo "    Codegen:   $BIN_DIR/numkit_codegen"
 fi
 if [ "$WITH_IDE" -eq 1 ]; then
     echo "    IDE:       $BIN_DIR/numkit_ide"

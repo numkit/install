@@ -15,8 +15,8 @@ case "$INVOKED_AS" in
     numkit|nk)
         exec "$HERE/usr/bin/numkit" "$@"
         ;;
-    numkit-codegen)
-        exec "$HERE/usr/bin/numkit-codegen" "$@"
+    numkit_codegen|numkit-codegen)
+        exec "$HERE/usr/bin/numkit_codegen" "$@"
         ;;
     numkit_figure)
         exec "$HERE/usr/bin/numkit_figure" "$@"
@@ -37,7 +37,7 @@ if [ $# -gt 0 ]; then
             ;;
         --codegen)
             shift
-            exec "$HERE/usr/bin/numkit-codegen" "$@"
+            exec "$HERE/usr/bin/numkit_codegen" "$@"
             ;;
         --ide)
             shift

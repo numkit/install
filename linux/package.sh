@@ -46,7 +46,7 @@ Options:
   --no-toolboxes                         Skip building official domain toolboxes
   --toolboxes <list>                     Build only a comma-separated subset of official toolboxes
   --no-ide                               Skip building NumKit desktop IDE (numkit_ide)
-  --no-codegen                           Skip building numkit-codegen AOT transpiler
+  --no-codegen                           Skip building numkit_codegen AOT transpiler
   --no-simd                              Disable Google Highway SIMD acceleration
   --compiler <auto|system|zig>           Toolchain compiler mode (default: auto)
   --use-zig                              Shorthand for '--compiler zig'
@@ -481,8 +481,8 @@ if [ "$MODE" = "all" ] || [ "$MODE" = "runtime" ] || [ "$MODE" = "deb" ]; then
         "$DEB_STAGE/opt/numkit/bin/numkit" --version >/dev/null
 
         ln -sf /opt/numkit/bin/numkit "$DEB_STAGE/usr/bin/numkit"
-        if [ -x "$DEB_STAGE/opt/numkit/bin/numkit-codegen" ]; then
-            ln -sf /opt/numkit/bin/numkit-codegen "$DEB_STAGE/usr/bin/numkit-codegen"
+        if [ -x "$DEB_STAGE/opt/numkit/bin/numkit_codegen" ]; then
+            ln -sf /opt/numkit/bin/numkit_codegen "$DEB_STAGE/usr/bin/numkit_codegen"
         fi
         if [ -x "$DEB_STAGE/opt/numkit/bin/numkit_ide" ]; then
             ln -sf /opt/numkit/bin/numkit_ide "$DEB_STAGE/usr/bin/numkit_ide"
@@ -520,7 +520,7 @@ Maintainer: NumKit Contributors <https://github.com/numkit/bundle>
 Homepage: https://github.com/numkit/bundle
 Description: High-performance C++20 scientific computing runtime and desktop IDE
  NumKit provides a high-performance numerical computing CLI/REPL runtime,
- an ahead-of-time C++20 transpiler (numkit-codegen), a native GPU-accelerated
+ an ahead-of-time C++20 transpiler (numkit_codegen), a native GPU-accelerated
  desktop IDE with interactive 2D/3D plotting (numkit_ide), a package manager,
  and eight official domain toolboxes.
 EOF

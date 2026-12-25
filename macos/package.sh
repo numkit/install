@@ -43,7 +43,7 @@ Options:
   --no-toolboxes                         Skip building official domain toolboxes
   --toolboxes <list>                     Build only a comma-separated subset of official toolboxes
   --no-ide                               Skip building NumKit desktop IDE (packages Unix runtime tree)
-  --no-codegen                           Skip building numkit-codegen AOT transpiler
+  --no-codegen                           Skip building numkit_codegen AOT transpiler
   --no-simd                              Disable Google Highway SIMD acceleration
   --compiler <auto|system|zig>           Toolchain compiler mode (default: auto)
   --use-zig                              Shorthand for '--compiler zig'

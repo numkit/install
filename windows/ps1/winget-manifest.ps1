@@ -83,7 +83,7 @@ InstallerType: inno
 UpgradeBehavior: install
 Commands:
 - numkit
-- numkit-codegen
+- numkit_codegen
 FileExtensions:
 - m
 ReleaseDate: $ReleaseDate
@@ -128,7 +128,7 @@ Copyright: Copyright (c) NumKit Contributors
 ShortDescription: High-performance C++20 scientific computing runtime, AOT transpiler, and desktop IDE
 Description: |-
   NumKit is an open-source high-performance numerical and scientific computing environment written in C++20.
-  It includes the NumKit CLI/REPL runtime, the numkit-codegen ahead-of-time C++20 transpiler,
+  It includes the NumKit CLI/REPL runtime, the numkit_codegen ahead-of-time C++20 transpiler,
   a native GPU-accelerated desktop IDE with interactive 2D/3D plotting, a package manager,
   and eight official domain toolboxes (signal, control, stats, wavelet, audio, comm, image, and cas).
 Moniker: numkit
