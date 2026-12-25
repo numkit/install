@@ -409,6 +409,17 @@ param(
             & $cmake --install $activeBuild --prefix $sdkStage --config Release | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "cmake --install (SDK) failed" }
             Write-StageMetadataAndLaunchers $sdkStage
+            if (-not $NoCodegen) {
+                if (-not (Test-Path (Join-Path $sdkStage "include\numkit\codegen\rt_keel.hpp")) -or
+                    -not (Test-Path (Join-Path $sdkStage "include\keel\core.h"))) {
+                    throw "SDK staging incomplete: missing codegen or keel headers in '$sdkStage\include'."
+                }
+                if (Test-Path (Join-Path $sdkStage "include\numkit\codegen\aot_config.hpp")) {
+                    throw "SDK staging leak: private aot_config.hpp must not be installed in '$sdkStage\include'."
+                }
+                $null = & (Join-Path $sdkStage "bin\numkit_codegen.exe") --help
+                if ($LASTEXITCODE -ne 0) { throw "SDK codegen smoke test failed" }
+            }
 
             $sdkZip = Join-Path $OutDir "$sdkName.zip"
             New-ZipWithChecksum $stageParent $sdkName $sdkZip

@@ -388,6 +388,11 @@ install_prebuilt_release() {
         exit 1
     fi
     VER_OUT="$("$BIN_DIR/numkit" --version | head -n 1)"
+    if [ "$WITH_CODEGEN" -eq 1 ] && [ "$RUNTIME_ONLY" -eq 0 ]; then
+        test -f "$INC_DIR/numkit/codegen/rt_keel.hpp"
+        test -f "$INC_DIR/keel/core.h"
+        "$BIN_DIR/numkit_codegen" --help >/dev/null
+    fi
 
     tb_list=""
     if [ -d "$MOD_DIR" ]; then
@@ -653,6 +658,11 @@ if [ ! -x "$BIN_DIR/numkit" ]; then
     exit 1
 fi
 VER_OUT="$("$BIN_DIR/numkit" --version | head -n 1)"
+if [ "$WITH_CODEGEN" -eq 1 ]; then
+    test -f "$INC_DIR/numkit/codegen/rt_keel.hpp"
+    test -f "$INC_DIR/keel/core.h"
+    "$BIN_DIR/numkit_codegen" --help >/dev/null
+fi
 
 echo ""
 echo "==> NumKit installed successfully ($VER_OUT)"

@@ -442,6 +442,12 @@ if [ "$MODE" = "all" ] || [ "$MODE" = "sdk" ]; then
     echo "==> Staging full SDK + runtime archive ($SDK_NAME)..."
     "$CMAKE_BIN" --install "$ACTIVE_BUILD" --prefix "$SDK_STAGE" --config Release >/dev/null
     printf '%s' "$VER_LABEL" > "$SDK_STAGE/VERSION"
+    if [ "$WITH_CODEGEN" -eq 1 ]; then
+        test -f "$SDK_STAGE/include/numkit/codegen/rt_keel.hpp"
+        test -f "$SDK_STAGE/include/keel/core.h"
+        test ! -f "$SDK_STAGE/include/numkit/codegen/aot_config.hpp"
+        "$SDK_STAGE/bin/numkit_codegen" --help >/dev/null
+    fi
 
     SDK_TAR="$OUT_DIR/${SDK_NAME}.tar.gz"
     rm -f "$SDK_TAR"

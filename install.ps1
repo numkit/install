@@ -574,6 +574,16 @@ param(
     if ($LASTEXITCODE -ne 0) {
         throw "Installation smoke-test failed: '$installedExe --version' exited with code $LASTEXITCODE."
     }
+    if (-not $NoCodegen) {
+        if (-not (Test-Path (Join-Path $incDir "numkit\codegen\rt_keel.hpp")) -or
+            -not (Test-Path (Join-Path $incDir "keel\core.h"))) {
+            throw "Installation verification failed: missing codegen or keel headers in '$incDir'."
+        }
+        $null = & (Join-Path $binDir "numkit_codegen.exe") --help
+        if ($LASTEXITCODE -ne 0) {
+            throw "Installation smoke-test failed: numkit_codegen.exe --help exited with code $LASTEXITCODE."
+        }
+    }
 
     Add-UserPathDir $binDir
 
