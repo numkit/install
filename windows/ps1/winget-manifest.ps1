@@ -24,10 +24,12 @@ param(
     }
     $OutRoot = [System.IO.Path]::GetFullPath($OutRoot)
 
-    $installerName = "numkit-$cleanVer-windows-x64-setup.exe"
-    $installerUrl  = "https://github.com/$Repo/releases/download/$tagName/$installerName"
-    $shaUrl        = "$installerUrl.sha256"
-    $releaseUrl    = "https://github.com/$Repo/releases/tag/$tagName"
+    $isLegacyPreview1 = ($cleanVer -eq "1.0.0-preview.1")
+    $installerPrefix  = if ($isLegacyPreview1) { "NumKit" } else { "numkit" }
+    $installerName    = "$installerPrefix-$cleanVer-windows-x64-setup.exe"
+    $installerUrl     = "https://github.com/$Repo/releases/download/$tagName/$installerName"
+    $shaUrl           = "$installerUrl.sha256"
+    $releaseUrl       = "https://github.com/$Repo/releases/tag/$tagName"
 
     if ([string]::IsNullOrWhiteSpace($Sha256)) {
         Write-Host "==> Fetching SHA-256 from $shaUrl..." -ForegroundColor Cyan
@@ -73,6 +75,36 @@ ManifestType: version
 ManifestVersion: $schemaVer
 "@
 
+    $commandsBlock = if ($isLegacyPreview1) {
+@"
+Commands:
+- numkit
+- numkit-codegen
+"@
+    } else {
+@"
+Commands:
+- numkit
+"@
+    }
+
+    $arpBlock = if ($isLegacyPreview1) {
+@"
+AppsAndFeaturesEntries:
+- DisplayName: NumKit $cleanVer
+  Publisher: NumKit
+  ProductCode: '{8F6C3E1D-9B27-4E3A-B10F-6C4E7C14A8B2}_is1'
+"@
+    } else {
+        "ProductCode: '{8F6C3E1D-9B27-4E3A-B10F-6C4E7C14A8B2}_is1'"
+    }
+
+    $transpilerDesc = if ($isLegacyPreview1) {
+        "the numkit-codegen ahead-of-time C++20 transpiler"
+    } else {
+        "an ahead-of-time C++20 transpiler (numkit build / numkit codegen)"
+    }
+
     $installerYaml = @"
 # Created using NumKit winget-manifest.ps1
 # yaml-language-server: `$schema=https://aka.ms/winget-manifest.installer.$schemaVer.schema.json
@@ -81,17 +113,11 @@ PackageIdentifier: NumKit.NumKit
 PackageVersion: $cleanVer
 InstallerType: inno
 UpgradeBehavior: install
-Commands:
-- numkit
-- numkit_codegen
+$commandsBlock
 FileExtensions:
 - m
 ReleaseDate: $ReleaseDate
-AppsAndFeaturesEntries:
-- DisplayName: NumKit $cleanVer
-  Publisher: NumKit
-  DisplayVersion: $cleanVer
-  ProductCode: '{8F6C3E1D-9B27-4E3A-B10F-6C4E7C14A8B2}_is1'
+$arpBlock
 Installers:
 - Architecture: x64
   Scope: user
@@ -128,7 +154,7 @@ Copyright: Copyright (c) NumKit Contributors
 ShortDescription: High-performance C++20 scientific computing runtime, AOT transpiler, and desktop IDE
 Description: |-
   NumKit is an open-source high-performance numerical and scientific computing environment written in C++20.
-  It includes the NumKit CLI/REPL runtime, the numkit_codegen ahead-of-time C++20 transpiler,
+  It includes the NumKit CLI/REPL runtime, $transpilerDesc,
   a native GPU-accelerated desktop IDE with interactive 2D/3D plotting, a package manager,
   and eight official domain toolboxes (signal, control, stats, wavelet, audio, comm, image, and cas).
 Moniker: numkit

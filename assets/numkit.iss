@@ -24,6 +24,7 @@ AppId={{8F6C3E1D-9B27-4E3A-B10F-6C4E7C14A8B2}
 AppName=NumKit
 AppVersion={#AppVersion}
 AppVerName=NumKit {#AppVersion}
+UninstallDisplayName=NumKit
 AppPublisher=NumKit
 AppPublisherURL=https://github.com/numkit/bundle
 AppSupportURL=https://github.com/numkit/bundle/issues

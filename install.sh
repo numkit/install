@@ -391,7 +391,13 @@ install_prebuilt_release() {
     if [ "$WITH_CODEGEN" -eq 1 ] && [ "$RUNTIME_ONLY" -eq 0 ]; then
         test -f "$INC_DIR/numkit/codegen/rt_keel.hpp"
         test -f "$INC_DIR/keel/core.h"
-        "$BIN_DIR/numkit_codegen" --help >/dev/null
+        if [ -x "$BIN_DIR/numkit_codegen" ]; then
+            "$BIN_DIR/numkit_codegen" --help >/dev/null
+        elif [ -x "$BIN_DIR/numkit-codegen" ]; then
+            "$BIN_DIR/numkit-codegen" --help >/dev/null
+        else
+            "$BIN_DIR/numkit" codegen --help >/dev/null
+        fi
     fi
 
     tb_list=""
@@ -410,6 +416,8 @@ install_prebuilt_release() {
         echo "    Codegen:   $BIN_DIR/numkit_codegen"
     elif [ -x "$BIN_DIR/numkit-codegen" ]; then
         echo "    Codegen:   $BIN_DIR/numkit-codegen"
+    else
+        echo "    Codegen:   $BIN_DIR/numkit build / codegen"
     fi
     if [ -x "$BIN_DIR/numkit_ide" ]; then
         echo "    IDE:       $BIN_DIR/numkit_ide"
@@ -661,14 +669,22 @@ VER_OUT="$("$BIN_DIR/numkit" --version | head -n 1)"
 if [ "$WITH_CODEGEN" -eq 1 ]; then
     test -f "$INC_DIR/numkit/codegen/rt_keel.hpp"
     test -f "$INC_DIR/keel/core.h"
-    "$BIN_DIR/numkit_codegen" --help >/dev/null
+    if [ -x "$BIN_DIR/numkit_codegen" ]; then
+        "$BIN_DIR/numkit_codegen" --help >/dev/null
+    else
+        "$BIN_DIR/numkit" codegen --help >/dev/null
+    fi
 fi
 
 echo ""
 echo "==> NumKit installed successfully ($VER_OUT)"
 echo "    CLI:       $BIN_DIR/numkit"
 if [ "$WITH_CODEGEN" -eq 1 ]; then
-    echo "    Codegen:   $BIN_DIR/numkit_codegen"
+    if [ -x "$BIN_DIR/numkit_codegen" ]; then
+        echo "    Codegen:   $BIN_DIR/numkit_codegen"
+    else
+        echo "    Codegen:   $BIN_DIR/numkit build / codegen"
+    fi
 fi
 if [ "$WITH_IDE" -eq 1 ]; then
     echo "    IDE:       $BIN_DIR/numkit_ide"

@@ -292,6 +292,8 @@ param(
                 Write-Host "    Codegen:   $(Join-Path $binDir 'numkit_codegen.exe')" -ForegroundColor Green
             } elseif (Test-Path (Join-Path $binDir "numkit-codegen.exe")) {
                 Write-Host "    Codegen:   $(Join-Path $binDir 'numkit-codegen.exe')" -ForegroundColor Green
+            } else {
+                Write-Host "    Codegen:   $installedExe build / codegen" -ForegroundColor Green
             }
             if (Test-Path (Join-Path $binDir "numkit_ide.exe")) {
                 Write-Host "    IDE:       $(Join-Path $binDir 'numkit_ide.exe')" -ForegroundColor Green
@@ -579,9 +581,14 @@ param(
             -not (Test-Path (Join-Path $incDir "keel\core.h"))) {
             throw "Installation verification failed: missing codegen or keel headers in '$incDir'."
         }
-        $null = & (Join-Path $binDir "numkit_codegen.exe") --help
+        $cgExe = Join-Path $binDir "numkit_codegen.exe"
+        if (Test-Path $cgExe) {
+            $null = & $cgExe --help
+        } else {
+            $null = & $installedExe codegen --help
+        }
         if ($LASTEXITCODE -ne 0) {
-            throw "Installation smoke-test failed: numkit_codegen.exe --help exited with code $LASTEXITCODE."
+            throw "Installation smoke-test failed: codegen --help exited with code $LASTEXITCODE."
         }
     }
 
@@ -591,7 +598,11 @@ param(
     Write-Host "==> NumKit installed successfully ($verOut)" -ForegroundColor Green
     Write-Host "    CLI:       $installedExe" -ForegroundColor Green
     if (-not $NoCodegen) {
-        Write-Host "    Codegen:   $(Join-Path $binDir 'numkit_codegen.exe')" -ForegroundColor Green
+        if (Test-Path (Join-Path $binDir "numkit_codegen.exe")) {
+            Write-Host "    Codegen:   $(Join-Path $binDir 'numkit_codegen.exe')" -ForegroundColor Green
+        } else {
+            Write-Host "    Codegen:   $installedExe build / codegen" -ForegroundColor Green
+        }
     }
     if ($buildIde) {
         Write-Host "    IDE:       $(Join-Path $binDir 'numkit_ide.exe')" -ForegroundColor Green

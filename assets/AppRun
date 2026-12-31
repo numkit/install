@@ -16,7 +16,10 @@ case "$INVOKED_AS" in
         exec "$HERE/usr/bin/numkit" "$@"
         ;;
     numkit_codegen|numkit-codegen)
-        exec "$HERE/usr/bin/numkit_codegen" "$@"
+        if [ -x "$HERE/usr/bin/numkit_codegen" ]; then
+            exec "$HERE/usr/bin/numkit_codegen" "$@"
+        fi
+        exec "$HERE/usr/bin/numkit" codegen "$@"
         ;;
     numkit_figure)
         exec "$HERE/usr/bin/numkit_figure" "$@"
@@ -37,13 +40,16 @@ if [ $# -gt 0 ]; then
             ;;
         --codegen)
             shift
-            exec "$HERE/usr/bin/numkit_codegen" "$@"
+            if [ -x "$HERE/usr/bin/numkit_codegen" ]; then
+                exec "$HERE/usr/bin/numkit_codegen" "$@"
+            fi
+            exec "$HERE/usr/bin/numkit" codegen "$@"
             ;;
         --ide)
             shift
             exec "$HERE/usr/bin/numkit_ide" "$@"
             ;;
-        -e|--eval|-v|--version|-h|--help|pkg|build)
+        -e|--eval|-v|--version|-h|--help|pkg|build|codegen)
             exec "$HERE/usr/bin/numkit" "$@"
             ;;
     esac

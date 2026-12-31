@@ -520,7 +520,7 @@ Maintainer: NumKit Contributors <https://github.com/numkit/bundle>
 Homepage: https://github.com/numkit/bundle
 Description: High-performance C++20 scientific computing runtime and desktop IDE
  NumKit provides a high-performance numerical computing CLI/REPL runtime,
- an ahead-of-time C++20 transpiler (numkit_codegen), a native GPU-accelerated
+ an ahead-of-time C++20 transpiler (numkit build / numkit codegen), a native GPU-accelerated
  desktop IDE with interactive 2D/3D plotting (numkit_ide), a package manager,
  and eight official domain toolboxes.
 EOF
@@ -574,7 +574,11 @@ if [ "$MODE" = "all" ] || [ "$MODE" = "sdk" ]; then
         test -f "$SDK_STAGE/include/numkit/codegen/rt_keel.hpp"
         test -f "$SDK_STAGE/include/keel/core.h"
         test ! -f "$SDK_STAGE/include/numkit/codegen/aot_config.hpp"
-        "$SDK_STAGE/bin/numkit_codegen" --help >/dev/null
+        if [ -x "$SDK_STAGE/bin/numkit_codegen" ]; then
+            "$SDK_STAGE/bin/numkit_codegen" --help >/dev/null
+        else
+            "$SDK_STAGE/bin/numkit" codegen --help >/dev/null
+        fi
     fi
 
     SDK_TAR="$OUT_DIR/${SDK_NAME}.tar.gz"

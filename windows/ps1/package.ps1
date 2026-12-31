@@ -417,7 +417,12 @@ param(
                 if (Test-Path (Join-Path $sdkStage "include\numkit\codegen\aot_config.hpp")) {
                     throw "SDK staging leak: private aot_config.hpp must not be installed in '$sdkStage\include'."
                 }
-                $null = & (Join-Path $sdkStage "bin\numkit_codegen.exe") --help
+                $cgExe = Join-Path $sdkStage "bin\numkit_codegen.exe"
+                if (Test-Path $cgExe) {
+                    $null = & $cgExe --help
+                } else {
+                    $null = & (Join-Path $sdkStage "bin\numkit.exe") codegen --help
+                }
                 if ($LASTEXITCODE -ne 0) { throw "SDK codegen smoke test failed" }
             }
 
