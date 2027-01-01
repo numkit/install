@@ -61,7 +61,7 @@ param(
     $manifestDir = Join-Path $OutRoot "manifests\n\NumKit\NumKit\$cleanVer"
     New-Item -ItemType Directory -Force -Path $manifestDir | Out-Null
 
-    $schemaVer = "1.10.0"
+    $schemaVer = "1.28.0"
     $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
     $versionYaml = @"
